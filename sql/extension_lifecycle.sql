@@ -168,6 +168,35 @@ AND am.amname = 'btree'
 AND ((ao.amoplefttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype) AND ao.amoprighttype IN ('float4'::regtype, 'float8'::regtype))
      OR (ao.amoplefttype IN ('float4'::regtype, 'float8'::regtype) AND ao.amoprighttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)));
 
+-- Verify no same-type entries remain that the extension added to the other
+-- family: int x int in float_ops and float x float in integer_ops (stock
+-- PostgreSQL has neither), in pg_amop and pg_amproc
+SELECT of.opfname, 'pg_amop' AS catalog, COUNT(*) AS leftover_same_type
+FROM pg_amop ao
+JOIN pg_opfamily of ON ao.amopfamily = of.oid
+JOIN pg_am am ON of.opfmethod = am.oid
+WHERE am.amname = 'btree'
+AND ((of.opfname = 'float_ops'
+      AND ao.amoplefttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+      AND ao.amoprighttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype))
+     OR (of.opfname = 'integer_ops'
+      AND ao.amoplefttype IN ('float4'::regtype, 'float8'::regtype)
+      AND ao.amoprighttype IN ('float4'::regtype, 'float8'::regtype)))
+GROUP BY of.opfname
+UNION ALL
+SELECT of.opfname, 'pg_amproc', COUNT(*)
+FROM pg_amproc ap
+JOIN pg_opfamily of ON ap.amprocfamily = of.oid
+JOIN pg_am am ON of.opfmethod = am.oid
+WHERE am.amname = 'btree'
+AND ((of.opfname = 'float_ops'
+      AND ap.amproclefttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+      AND ap.amprocrighttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype))
+     OR (of.opfname = 'integer_ops'
+      AND ap.amproclefttype IN ('float4'::regtype, 'float8'::regtype)
+      AND ap.amprocrighttype IN ('float4'::regtype, 'float8'::regtype)))
+GROUP BY of.opfname;
+
 -- Recreate extension
 CREATE EXTENSION pg_num2int_direct_comp;
 
@@ -271,31 +300,38 @@ SELECT 'Extension lifecycle test passed' AS result;
 -- ============================================================================
 -- Test that the GUC parameter works correctly for enabling/disabling optimizations
 
--- Check GUC exists and has correct default value
+-- Check GUC exists and has correct default value (on)
 SHOW pg_num2int_direct_comp.enable_support_functions;
 
 -- Test setting the GUC to different values
 SET pg_num2int_direct_comp.enable_support_functions = off;
 SHOW pg_num2int_direct_comp.enable_support_functions;
 
-SET pg_num2int_direct_comp.enable_support_functions = on;  
+SET pg_num2int_direct_comp.enable_support_functions = on;
 SHOW pg_num2int_direct_comp.enable_support_functions;
+
+-- The prefix is reserved: a misspelled name must be rejected, not silently
+-- accepted as a placeholder that does nothing
+SET pg_num2int_direct_comp.enable_support_function = off;
 
 -- Create test table for optimization verification
 CREATE TEMPORARY TABLE guc_test (val int8);
 INSERT INTO guc_test VALUES (9007199254740992);
 
--- Test with optimizations disabled (should show cross-type comparison)
+-- With optimizations disabled the plan keeps the cross-type comparison
+-- (float8 constant compared to the bigint column by the extension operator)
 SET pg_num2int_direct_comp.enable_support_functions = off;
-EXPLAIN (VERBOSE, COSTS off) 
+EXPLAIN (VERBOSE, COSTS off)
 SELECT * FROM guc_test WHERE 9007199254740993.0::float8 = val;
 
--- Test with optimizations enabled (should show same-type comparison with transformed constant)
+-- With optimizations enabled the constant is rewritten to bigint and the
+-- native int8 = int8 operator is used
 SET pg_num2int_direct_comp.enable_support_functions = on;
 EXPLAIN (VERBOSE, COSTS off)
 SELECT * FROM guc_test WHERE 9007199254740993.0::float8 = val;
 
--- Verify actual query results are correct in both modes
+-- Query results must be the same in both modes
+-- (9007199254740993.0::float8 rounds to 2^53, which equals the stored value)
 SET pg_num2int_direct_comp.enable_support_functions = off;
 SELECT count(*) AS disabled_count FROM guc_test WHERE 9007199254740993.0::float8 = val;
 
@@ -303,6 +339,5 @@ SET pg_num2int_direct_comp.enable_support_functions = on;
 SELECT count(*) AS enabled_count FROM guc_test WHERE 9007199254740993.0::float8 = val;
 
 -- Cleanup
+RESET pg_num2int_direct_comp.enable_support_functions;
 DROP TABLE guc_test;
-
-SELECT 'GUC configuration test passed' AS result;

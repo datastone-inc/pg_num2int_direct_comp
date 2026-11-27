@@ -638,65 +638,165 @@ WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AN
                          150
 (1 row)
 
--- T014a [US1] Add pg_operator verification query to confirm MERGES property on equality operators
-SELECT COUNT(*) AS "equality_ops_with_merges"
+-- T012/T014 per-pair check: every int x float pair, in both directions, must
+-- have strategies 1-5 and support FUNCTION 1 in both float_ops and integer_ops.
+-- Lists any incomplete pair; expected result is no rows.
+WITH fam(opfname) AS (VALUES ('float_ops'), ('integer_ops')),
+     it(t) AS (VALUES ('int2'::regtype), ('int4'::regtype), ('int8'::regtype)),
+     ft(t) AS (VALUES ('float4'::regtype), ('float8'::regtype)),
+     pairs(l, r) AS (SELECT it.t, ft.t FROM it, ft UNION ALL SELECT ft.t, it.t FROM it, ft),
+     f AS (SELECT o.oid, o.opfname FROM pg_opfamily o JOIN fam USING (opfname)
+           WHERE o.opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'))
+SELECT f.opfname, p.l AS lefttype, p.r AS righttype,
+       (SELECT array_agg(amopstrategy ORDER BY amopstrategy) FROM pg_amop
+         WHERE amopfamily = f.oid AND amoplefttype = p.l AND amoprighttype = p.r) AS strategies,
+       EXISTS (SELECT 1 FROM pg_amproc
+         WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
+           AND amprocnum = 1) AS has_cmp_func
+FROM f, pairs p
+WHERE (SELECT array_agg(amopstrategy ORDER BY amopstrategy) FROM pg_amop
+        WHERE amopfamily = f.oid AND amoplefttype = p.l AND amoprighttype = p.r)
+      IS DISTINCT FROM ARRAY[1,2,3,4,5]::int2[]
+   OR NOT EXISTS (SELECT 1 FROM pg_amproc
+        WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
+          AND amprocnum = 1)
+ORDER BY 1, 2, 3;
+ opfname | lefttype | righttype | strategies | has_cmp_func 
+---------+----------+-----------+------------+--------------
+(0 rows)
+
+-- T014a [US1] Every int x float equality operator must be MERGES (FR-008).
+-- Lists any that are not; expected result is no rows.
+SELECT oprleft::regtype, oprright::regtype
 FROM pg_operator
 WHERE oprname = '='
-  AND (oprleft IN (SELECT oid FROM pg_type WHERE typname IN ('int2', 'int4', 'int8', 'float4', 'float8'))
-       OR oprright IN (SELECT oid FROM pg_type WHERE typname IN ('int2', 'int4', 'int8', 'float4', 'float8')))
-  AND oprcanmerge = true;
- equality_ops_with_merges 
---------------------------
-                       31
-(1 row)
+  AND ((oprleft IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+        AND oprright IN ('float4'::regtype, 'float8'::regtype))
+    OR (oprleft IN ('float4'::regtype, 'float8'::regtype)
+        AND oprright IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)))
+  AND NOT oprcanmerge
+ORDER BY 1, 2;
+ oprleft | oprright 
+---------+----------
+(0 rows)
 
 --
 -- Phase 4: User Story 2 - Transitivity Tests (T016-T020a)
 --
--- T016 [US2] Add transitivity test for int4 = float4 = int4 chain
--- Create test scenario: if a = b and b = c, then a = c
-SELECT
-  (42::int4 = 42.0::float4) AS "int4_eq_float4",
-  (42.0::float4 = 42::int4) AS "float4_eq_int4_reverse",
-  (42::int4 = 42::int4) AS "int4_eq_int4_transitive"
-WHERE 42::int4 = 42.0::float4 AND 42.0::float4 = 42::int4;
- int4_eq_float4 | float4_eq_int4_reverse | int4_eq_int4_transitive 
-----------------+------------------------+-------------------------
- t              | t                      | t
+-- T016 [US2] Transitivity for int4 = float4 = int4 near the float4 precision
+-- limit. For each stored float4 value, the 7 integers around it are compared:
+-- at most one integer may equal it (ints_equal <= 1), and a = f AND f = c must
+-- imply a = c. Rounding comparisons would equate several integers with one
+-- float4 above 2^24 and break this.
+WITH f(v) AS (VALUES (16777216::float4), (16777218::float4), (16777220::float4), (33554432::float4), (-16777218::float4), (2147483520::float4), (0.5::float4)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int4 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT a.v AS stored_float4,
+       (SELECT count(*) FROM cand x WHERE x.v = a.v AND x.n = a.v) AS ints_equal,
+       bool_and(NOT (a.n = a.v AND a.v = c.n) OR a.n = c.n) AS transitive
+FROM cand a JOIN cand c ON c.v = a.v
+GROUP BY a.v
+ORDER BY a.v;
+ stored_float4  | ints_equal | transitive 
+----------------+------------+------------
+ -1.6777218e+07 |          1 | t
+            0.5 |          0 | t
+  1.6777216e+07 |          1 | t
+  1.6777218e+07 |          1 | t
+   1.677722e+07 |          1 | t
+  3.3554432e+07 |          1 | t
+  2.1474835e+09 |          1 | t
+(7 rows)
+
+-- T017 [US2] Transitivity for int8 = float8 = int8 near the float8 precision
+-- limit (2^53), same method as T016
+WITH f(v) AS (VALUES (9007199254740992::float8), (9007199254740994::float8), (18014398509481984::float8), (-9007199254740994::float8), (9223372036854774784::float8), (0.5::float8)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int8 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT a.v AS stored_float8,
+       (SELECT count(*) FROM cand x WHERE x.v = a.v AND x.n = a.v) AS ints_equal,
+       bool_and(NOT (a.n = a.v AND a.v = c.n) OR a.n = c.n) AS transitive
+FROM cand a JOIN cand c ON c.v = a.v
+GROUP BY a.v
+ORDER BY a.v;
+     stored_float8      | ints_equal | transitive 
+------------------------+------------+------------
+ -9.007199254740994e+15 |          1 | t
+                    0.5 |          0 | t
+  9.007199254740992e+15 |          1 | t
+  9.007199254740994e+15 |          1 | t
+ 1.8014398509481984e+16 |          1 | t
+  9.223372036854775e+18 |          1 | t
+(6 rows)
+
+-- T018 [US2] NaN sorts above every integer (btree convention), for all 6
+-- float x int pairs, both operand orders, at each type's min, -1, 0, 1 and
+-- max. Expected: true on every row.
+SELECT ('NaN'::float4 = 'NaN'::float4) AS "NaN_eq_NaN_float4",
+       ('NaN'::float8 = 'NaN'::float8) AS "NaN_eq_NaN_float8";
+ NaN_eq_NaN_float4 | NaN_eq_NaN_float8 
+-------------------+-------------------
+ t                 | t
 (1 row)
 
--- T017 [US2] Add transitivity test for int8 = float8 = int8 chain
-SELECT
-  (1000000::int8 = 1000000.0::float8) AS "int8_eq_float8",
-  (1000000.0::float8 = 1000000::int8) AS "float8_eq_int8_reverse",
-  (1000000::int8 = 1000000::int8) AS "int8_eq_int8_transitive"
-WHERE 1000000::int8 = 1000000.0::float8 AND 1000000.0::float8 = 1000000::int8;
- int8_eq_float8 | float8_eq_int8_reverse | int8_eq_int8_transitive 
-----------------+------------------------+-------------------------
- t              | t                      | t
-(1 row)
+SELECT 'float4'::text AS float_type, 'int2'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
+FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
+UNION ALL
+SELECT 'float4'::text AS float_type, 'int4'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
+FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
+UNION ALL
+SELECT 'float4'::text AS float_type, 'int8'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
+FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int2'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
+FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int4'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
+FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int8'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
+FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
+ORDER BY 1, 2;
+ float_type | int_type | nan_above_all_ints 
+------------+----------+--------------------
+ float4     | int2     | t
+ float4     | int4     | t
+ float4     | int8     | t
+ float8     | int2     | t
+ float8     | int4     | t
+ float8     | int8     | t
+(6 rows)
 
--- T018 [US2] Add NaN transitivity test (NaN = NaN, NaN > all non-NaN)
-SELECT
-  ('NaN'::float4 = 'NaN'::float4) AS "NaN_eq_NaN_float4",
-  ('NaN'::float8 = 'NaN'::float8) AS "NaN_eq_NaN_float8",
-  ('NaN'::float4 > 999999::int4) AS "NaN_gt_maxint",
-  ('NaN'::float8 > 999999::int8) AS "NaN_gt_maxint8";
- NaN_eq_NaN_float4 | NaN_eq_NaN_float8 | NaN_gt_maxint | NaN_gt_maxint8 
--------------------+-------------------+---------------+----------------
- t                 | t                 | t             | t
-(1 row)
-
--- T019 [US2] Add +/-Infinity ordering test (-Inf < all ints < +Inf)
-SELECT
-  ('-Infinity'::float4 < (-2147483648)::int4) AS "negInf_lt_minint4",
-  ('Infinity'::float4 > 2147483647::int4) AS "posInf_gt_maxint4",
-  ('-Infinity'::float8 < (-9223372036854775808)::int8) AS "negInf_lt_minint8",
-  ('Infinity'::float8 > 9223372036854775807::int8) AS "posInf_gt_maxint8";
- negInf_lt_minint4 | posInf_gt_maxint4 | negInf_lt_minint8 | posInf_gt_maxint8 
--------------------+-------------------+-------------------+-------------------
- t                 | t                 | t                 | t
-(1 row)
+-- T019 [US2] -Infinity < every integer < +Infinity, for all 6 float x int
+-- pairs, both operand orders, at each type's min, -1, 0, 1 and max.
+-- Expected: true on every row.
+SELECT 'float4'::text AS float_type, 'int2'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
+FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
+UNION ALL
+SELECT 'float4'::text AS float_type, 'int4'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
+FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
+UNION ALL
+SELECT 'float4'::text AS float_type, 'int8'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
+FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int2'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
+FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int4'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
+FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
+UNION ALL
+SELECT 'float8'::text AS float_type, 'int8'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
+FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
+ORDER BY 1, 2;
+ float_type | int_type | inf_bounds_all_ints 
+------------+----------+---------------------
+ float4     | int2     | t
+ float4     | int4     | t
+ float4     | int8     | t
+ float8     | int2     | t
+ float8     | int4     | t
+ float8     | int8     | t
+(6 rows)
 
 -- T020 [US2] Add precision boundary transitivity test (16777216 boundary for float4)
 SELECT

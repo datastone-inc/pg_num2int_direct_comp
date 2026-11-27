@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The support-function switch is now registered as `pg_num2int_direct_comp.enable_support_functions`, the name the README documents. 1.0.0 registered it as `pg_num2int_direct_comp.enableSupportFunctions`, so the documented `SET ... = off` created a placeholder and had no effect. If you used the camelCase name, switch to the snake_case one. The library also reserves the `pg_num2int_direct_comp` prefix, so a misspelled setting is now an error instead of a silent no-op.
+- README: `<>` is not in the btree operator families (btree has strategies 1-5 only); the GUC example's `EXPLAIN` output now matches what the server prints.
+
+### Tests
+
+- `float_int_ops`: transitivity tests now check stored float values at the float4 (2^24) and float8 (2^53) precision limits, where rounding comparisons would break transitivity; NaN and ±Infinity ordering is checked for all six float × int pairs in both operand orders; per-pair btree family completeness and MERGES checks list offenders instead of recording a count.
+- `extension_lifecycle`: the GUC test now runs against the registered name (it recorded an error and identical plans before) and checks that a misspelled name is rejected; the post-`DROP EXTENSION` check also covers the same-type entries added to `float_ops` and `integer_ops`.
+
 ## [1.0.0] - 2026-11-27
 
 First tagged release, and the first on PGXN. A pre-release snapshot of the
