@@ -212,31 +212,39 @@ ORDER BY 1, 2;
 --
 
 -- T016 [US2] Transitivity for int4 = float4 = int4 near the float4 precision
--- limit. For each stored float4 value, the 7 integers around it are compared:
--- at most one integer may equal it (ints_equal <= 1), and a = f AND f = c must
--- imply a = c. Rounding comparisons would equate several integers with one
--- float4 above 2^24 and break this.
+-- limit. For each stored float4 value, the 7 distinct integers around it are
+-- compared: at most one may equal it (ints_equal <= 1). Since the candidates
+-- are distinct, that is what makes a = f AND f = c imply a = c. Rounding
+-- comparisons would equate several integers with one float4 above 2^24 and
+-- break this.
 WITH f(v) AS (VALUES (16777216::float4), (16777218::float4), (16777220::float4), (33554432::float4), (-16777218::float4), (2147483520::float4), (0.5::float4)),
      cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int4 AS n
               FROM f, generate_series(-3, 3) AS d)
-SELECT a.v AS stored_float4,
-       (SELECT count(*) FROM cand x WHERE x.v = a.v AND x.n = a.v) AS ints_equal,
-       bool_and(NOT (a.n = a.v AND a.v = c.n) OR a.n = c.n) AS transitive
-FROM cand a JOIN cand c ON c.v = a.v
-GROUP BY a.v
-ORDER BY a.v;
+SELECT f.v AS stored_float4,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
 
 -- T017 [US2] Transitivity for int8 = float8 = int8 near the float8 precision
 -- limit (2^53), same method as T016
 WITH f(v) AS (VALUES (9007199254740992::float8), (9007199254740994::float8), (18014398509481984::float8), (-9007199254740994::float8), (9223372036854774784::float8), (0.5::float8)),
      cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int8 AS n
               FROM f, generate_series(-3, 3) AS d)
-SELECT a.v AS stored_float8,
-       (SELECT count(*) FROM cand x WHERE x.v = a.v AND x.n = a.v) AS ints_equal,
-       bool_and(NOT (a.n = a.v AND a.v = c.n) OR a.n = c.n) AS transitive
-FROM cand a JOIN cand c ON c.v = a.v
-GROUP BY a.v
-ORDER BY a.v;
+SELECT f.v AS stored_float8,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
+
+-- T017a [US2] Transitivity for int8 = float4 = int8, the third pair where the
+-- int type is wider than the float mantissa, same method as T016. Values run
+-- from the float4 limit (2^24) to the largest float4 below 2^63.
+WITH f(v) AS (VALUES (16777216::float4), (16777218::float4), (33554432::float4), (-16777218::float4), (4611686018427387904::float4), (9223371487098961920::float4), (-9223371487098961920::float4), (0.5::float4)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int8 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT f.v AS stored_float4,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
 
 -- T018 [US2] NaN sorts above every integer (btree convention), for all 6
 -- float x int pairs, both operand orders, at each type's min, -1, 0, 1 and

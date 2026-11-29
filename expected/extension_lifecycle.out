@@ -476,6 +476,11 @@ SELECT 'Extension lifecycle test passed' AS result;
 -- GUC Configuration Tests  
 -- ============================================================================
 -- Test that the GUC parameter works correctly for enabling/disabling optimizations
+-- The GUC is defined when the library loads, and SHOW and the reserved-prefix
+-- check below depend on that. Load it explicitly so this block does not rely
+-- on earlier statements in the file having used an operator (README: run
+-- LOAD first if you need the parameter visible earlier).
+LOAD 'pg_num2int_direct_comp';
 -- Check GUC exists and has correct default value (on)
 SHOW pg_num2int_direct_comp.enable_support_functions;
  pg_num2int_direct_comp.enable_support_functions 

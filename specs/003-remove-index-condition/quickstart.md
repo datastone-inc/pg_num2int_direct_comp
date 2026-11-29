@@ -95,4 +95,4 @@ git checkout -- pg_num2int_direct_comp.c pg_num2int_direct_comp.h doc/
 
 - The SupportRequestSimplify handler code is unchanged - only the wrapper and documentation change
 - Index optimization continues to work because transformed expressions use native operators
-- The GUC `enableSupportFunctions` continues to work - it now controls only `SupportRequestSimplify`
+- The GUC `enableSupportFunctions` continues to work - it now controls only `SupportRequestSimplify` — *record: the GUC was registered as `enableSupportFunctions` until fix/002-verify-tasks (2026-11-27); it is now `pg_num2int_direct_comp.enable_support_functions`, the name the README documents*

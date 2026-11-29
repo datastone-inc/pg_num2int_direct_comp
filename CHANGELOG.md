@@ -9,13 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The support-function switch is now registered as `pg_num2int_direct_comp.enable_support_functions`, the name the README documents. 1.0.0 registered it as `pg_num2int_direct_comp.enableSupportFunctions`, so the documented `SET ... = off` created a placeholder and had no effect. If you used the camelCase name, switch to the snake_case one. The library also reserves the `pg_num2int_direct_comp` prefix, so a misspelled setting is now an error instead of a silent no-op.
+- The support-function switch is now registered as `pg_num2int_direct_comp.enable_support_functions`, the name the README documents. 1.0.0 registered it as `pg_num2int_direct_comp.enableSupportFunctions`, so the documented `SET ... = off` created a placeholder and had no effect. The library also reserves the `pg_num2int_direct_comp` prefix, so a misspelled setting is now an error instead of a silent no-op.
+- **Action needed if you set the camelCase name.** There is no alias. A `pg_num2int_direct_comp.enableSupportFunctions` value persisted in `postgresql.conf` or with `ALTER DATABASE ... SET` / `ALTER ROLE ... SET` is now an unknown name under the reserved prefix: when the library loads, PostgreSQL drops it with a `WARNING` and the setting reverts to its default, so the optimization turns back on. Re-set it under `pg_num2int_direct_comp.enable_support_functions` (and `RESET` or remove the old name).
 - README: `<>` is not in the btree operator families (btree has strategies 1-5 only); the GUC example's `EXPLAIN` output now matches what the server prints.
 
 ### Tests
 
-- `float_int_ops`: transitivity tests now check stored float values at the float4 (2^24) and float8 (2^53) precision limits, where rounding comparisons would break transitivity; NaN and ±Infinity ordering is checked for all six float × int pairs in both operand orders; per-pair btree family completeness and MERGES checks list offenders instead of recording a count.
+- `float_int_ops`: transitivity tests now check stored float values at the float4 (2^24) and float8 (2^53) precision limits, where rounding comparisons would break transitivity, for int4 × float4, int8 × float8 and int8 × float4 (each reports how many nearby integers equal the stored value, expected at most 1); NaN and ±Infinity ordering is checked for all six float × int pairs in both operand orders; per-pair btree family completeness and MERGES checks list offenders instead of recording a count.
 - `extension_lifecycle`: the GUC test now runs against the registered name (it recorded an error and identical plans before) and checks that a misspelled name is rejected; the post-`DROP EXTENSION` check also covers the same-type entries added to `float_ops` and `integer_ops`.
+- `extension_lifecycle`, `doc_examples`: the GUC blocks `LOAD` the library first, so `SHOW` and the misspelled-name check no longer depend on earlier statements in the file having used an operator.
 
 ## [1.0.0] - 2026-11-27
 

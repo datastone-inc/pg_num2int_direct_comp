@@ -69,8 +69,9 @@
 
 ### Tests for User Story 2
 
-- [X] T016 [US2] Add transitivity test for int4 = float4 = int4 chain in sql/float_int_ops.sql (stored float4 values at and above 2^24: at most one int equals each, and the chain implies a = c) — *record: the first version used the constant 42 throughout and could not fail; rewritten 2026-11-27*
-- [X] T017 [P] [US2] Add transitivity test for int8 = float8 = int8 chain in sql/float_int_ops.sql (same method at 2^53) — *record: rewritten 2026-11-27, as T016*
+- [X] T016 [US2] Add transitivity test for int4 = float4 = int4 chain in sql/float_int_ops.sql (stored float4 values at and above 2^24: at most one int equals each, and the chain implies a = c) — *record: the first version used the constant 42 throughout and could not fail; rewritten 2026-11-27. On 2026-11-29 the separate `transitive` column was dropped: the candidates are distinct integers, so the chain implying a = c follows from ints_equal <= 1, which is now the only check*
+- [X] T017 [P] [US2] Add transitivity test for int8 = float8 = int8 chain in sql/float_int_ops.sql (same method at 2^53) — *record: rewritten 2026-11-27, as T016; `transitive` column dropped 2026-11-29, as T016*
+- [X] T017a [P] [US2] Add transitivity test for int8 = float4 = int8 chain in sql/float_int_ops.sql (same method, from 2^24 to the largest float4 below 2^63) — *record: added 2026-11-29; the third pair whose int type is wider than the float mantissa had no transitivity test*
 - [X] T018 [P] [US2] Add NaN transitivity test (NaN = NaN, NaN > all non-NaN) in sql/float_int_ops.sql (all 6 float x int pairs, both operand orders, min/-1/0/1/max) — *record: the first version sampled one value for 2 pairs; extended 2026-11-27*
 - [X] T019 [P] [US2] Add +/-Infinity ordering test (-Inf < all ints < +Inf) in sql/float_int_ops.sql (all 6 pairs, both operand orders) — *record: extended 2026-11-27 from 2 pairs*
 - [X] T020 [US2] Add precision boundary transitivity test (16777216 boundary for float4) in sql/float_int_ops.sql
@@ -140,7 +141,7 @@
 
 **Phase 1**: T002, T003 can run in parallel with T001
 **Phase 3**: T009-T011 can run in parallel; T014-T014a can run in parallel
-**Phase 4**: T017-T019 can run in parallel
+**Phase 4**: T017-T019 (including T017a) can run in parallel
 **Phase 5**: T027-T028 can run in parallel
 **Phase 6**: T032-T033 can run in parallel
 
@@ -173,10 +174,10 @@
 | Setup | 4 | Test infrastructure (T001-T003a) |
 | Foundational | 7 | SQL implementation, GUC, MERGES (T004-T007c) |
 | US1 - Merge Joins | 8 | Core functionality tests (T008-T015; T013 removed) |
-| US2 - Transitivity | 7 | Correctness verification (T016-T021) |
+| US2 - Transitivity | 8 | Correctness verification (T016-T021) |
 | US3 - Documentation | 12 | Word reduction + examples (T022-T031) |
 | Polish | 6 | Cross-cutting validation (T032-T036) |
-| **Total** | **44** | 42 done, 2 open (T030, T031) |
+| **Total** | **45** | 43 done, 2 open (T030, T031) |
 
 ### Parallel Opportunities
 

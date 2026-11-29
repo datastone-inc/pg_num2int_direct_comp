@@ -651,6 +651,9 @@ SELECT 16777217::int4 = 16777217::float4;  -- false (extension detects mismatch!
 -- ============================================================================
 -- README.md: Configuration Examples (~line 540)
 -- ============================================================================
+-- SHOW needs the library loaded (README: library-load note). Load it here so
+-- this block does not depend on earlier examples having used an operator.
+LOAD 'pg_num2int_direct_comp';
 -- Check current setting
 SHOW pg_num2int_direct_comp.enable_support_functions;
  pg_num2int_direct_comp.enable_support_functions 

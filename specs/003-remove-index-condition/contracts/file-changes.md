@@ -40,6 +40,8 @@ This document specifies the exact changes required for each file.
                            "Disable for testing or if optimization causes issues.",
 ```
 
+*record: the GUC was registered as `enableSupportFunctions` until fix/002-verify-tasks (2026-11-27); it is now `pg_num2int_direct_comp.enable_support_functions`, the name the README documents; both blocks above show the name as it was*
+
 ### C1.3: Helper Section Comment (Lines 609-614)
 
 **Current**:
