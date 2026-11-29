@@ -52,7 +52,8 @@ INSERT INTO ex_float VALUES
   (32768, 'float4'), (-32769, 'float8'), (32767.5, 'float4'),
   (0.5, 'float4'), (-0.5, 'float8'),
   ('NaN', 'float4'), ('NaN', 'float8'),
-  ('Infinity', 'float4'), ('-Infinity', 'float8');
+  ('Infinity', 'float4'), ('Infinity', 'float8'),
+  ('-Infinity', 'float4'), ('-Infinity', 'float8');
 
 -- Exact reference for "int OP float", built only from conversions PostgreSQL
 -- performs exactly. (float8::numeric is NOT usable: it rounds to 15 digits.)
@@ -151,25 +152,47 @@ END $$;
 \echo '=== Check 2: int x numeric constants (failures only) ==='
 SELECT * FROM pg_temp.check_numeric_constants() ORDER BY 1, 2;
 
--- Check 3: the operator functions themselves, column vs column (no rewrite).
-\echo '=== Check 3: int x float columns (failures only) ==='
-SELECT i.tbl, f.ft, o.op, f.v, i.pk
-FROM (SELECT 'int2' AS tbl, pk::int8 AS pk FROM ex_int2
-      UNION ALL SELECT 'int4', pk FROM ex_int4
-      UNION ALL SELECT 'int8', pk FROM ex_int8) i
-CROSS JOIN ex_float f
-CROSS JOIN (VALUES ('='), ('<>'), ('<'), ('<='), ('>'), ('>=')) o(op)
-WHERE (CASE i.tbl || f.ft
-         WHEN 'int2float4' THEN CASE o.op WHEN '=' THEN i.pk::int2 = f.v::float4 WHEN '<>' THEN i.pk::int2 <> f.v::float4 WHEN '<' THEN i.pk::int2 < f.v::float4 WHEN '<=' THEN i.pk::int2 <= f.v::float4 WHEN '>' THEN i.pk::int2 > f.v::float4 ELSE i.pk::int2 >= f.v::float4 END
-         WHEN 'int2float8' THEN CASE o.op WHEN '=' THEN i.pk::int2 = f.v WHEN '<>' THEN i.pk::int2 <> f.v WHEN '<' THEN i.pk::int2 < f.v WHEN '<=' THEN i.pk::int2 <= f.v WHEN '>' THEN i.pk::int2 > f.v ELSE i.pk::int2 >= f.v END
-         WHEN 'int4float4' THEN CASE o.op WHEN '=' THEN i.pk::int4 = f.v::float4 WHEN '<>' THEN i.pk::int4 <> f.v::float4 WHEN '<' THEN i.pk::int4 < f.v::float4 WHEN '<=' THEN i.pk::int4 <= f.v::float4 WHEN '>' THEN i.pk::int4 > f.v::float4 ELSE i.pk::int4 >= f.v::float4 END
-         WHEN 'int4float8' THEN CASE o.op WHEN '=' THEN i.pk::int4 = f.v WHEN '<>' THEN i.pk::int4 <> f.v WHEN '<' THEN i.pk::int4 < f.v WHEN '<=' THEN i.pk::int4 <= f.v WHEN '>' THEN i.pk::int4 > f.v ELSE i.pk::int4 >= f.v END
-         WHEN 'int8float4' THEN CASE o.op WHEN '=' THEN i.pk = f.v::float4 WHEN '<>' THEN i.pk <> f.v::float4 WHEN '<' THEN i.pk < f.v::float4 WHEN '<=' THEN i.pk <= f.v::float4 WHEN '>' THEN i.pk > f.v::float4 ELSE i.pk >= f.v::float4 END
-         ELSE CASE o.op WHEN '=' THEN i.pk = f.v WHEN '<>' THEN i.pk <> f.v WHEN '<' THEN i.pk < f.v WHEN '<=' THEN i.pk <= f.v WHEN '>' THEN i.pk > f.v ELSE i.pk >= f.v END
-       END)
-      IS DISTINCT FROM pg_temp.ref_int_float(i.pk,
-                         CASE f.ft WHEN 'float4' THEN f.v::float4::float8 ELSE f.v END, o.op)
-ORDER BY 1, 2, 3, 4, 5;
+-- Check 3: the operator functions themselves, column vs column, so no
+-- SupportRequestSimplify rewrite applies. Every int x float pair, all six
+-- operators, in both operand orders: int OP float and float COMMUTED(OP) int
+-- are separate operators with separate C functions. NaN and +/-Infinity are
+-- in ex_float for both float types, so this also covers their ordering
+-- against every integer (float_int_ops T018/T019 point here).
+-- Failures go to ex_col_failures; the function returns the number of cases
+-- checked, so an empty failure list cannot come from a check that ran nothing.
+CREATE TEMP TABLE ex_col_failures (expr text, v float8, pk int8,
+                                   expected boolean, actual boolean);
+CREATE FUNCTION pg_temp.check_float_columns() RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE
+  it text; ft text; op text; e text; n bigint; cases bigint := 0;
+BEGIN
+  FOREACH it IN ARRAY ARRAY['int2','int4','int8'] LOOP
+    FOREACH ft IN ARRAY ARRAY['float4','float8'] LOOP
+      FOREACH op IN ARRAY ARRAY['=','<>','<','<=','>','>='] LOOP
+        FOREACH e IN ARRAY ARRAY[format('i.pk %s f.v::%s', op, ft),
+                                 format('f.v::%s %s i.pk', ft, pg_temp.commute(op))] LOOP
+          EXECUTE format(
+            'INSERT INTO ex_col_failures
+             SELECT %1$L || '' ['' || %2$L || '' x '' || %3$L || '']'', v, pk, expected, actual
+             FROM (SELECT f.v, i.pk::int8 AS pk, (%1$s) AS actual,
+                          pg_temp.ref_int_float(i.pk, f.v::%3$s::float8, %4$L) AS expected
+                   FROM %5$I i JOIN ex_float f ON f.ft = %3$L) s
+             WHERE actual IS DISTINCT FROM expected',
+            e, it, ft, op, 'ex_' || it);
+          EXECUTE format('SELECT count(*) FROM %I i JOIN ex_float f ON f.ft = %L',
+                         'ex_' || it, ft) INTO n;
+          cases := cases + n;
+        END LOOP;
+      END LOOP;
+    END LOOP;
+  END LOOP;
+  RETURN cases;
+END $$;
+
+\echo '=== Check 3: int x float columns, both operand orders (failures only) ==='
+SELECT pg_temp.check_float_columns() AS cases_checked;
+SELECT * FROM ex_col_failures ORDER BY 1, 2, 3;
 
 -- Check 4: for every hashable equality operator the extension owns, values
 -- that compare equal must hash equally under the hash family's own procs.

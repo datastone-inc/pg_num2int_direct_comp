@@ -748,74 +748,18 @@ ORDER BY f.v;
   9.2233715e+18 |          1
 (8 rows)
 
--- T018 [US2] NaN sorts above every integer (btree convention), for all 6
--- float x int pairs, both operand orders, at each type's min, -1, 0, 1 and
--- max. Expected: true on every row.
+-- T018 [US2] NaN sorts above every integer (btree convention), and
+-- T019 [US2] -Infinity < every integer < +Infinity: checked for all 6 float x
+-- int pairs, all six operators and both operand orders, against an exact
+-- reference, by comparison_exactness Check 3 (ex_float holds NaN and
+-- +/-Infinity for both float types). Only NaN = NaN, a core float property
+-- the reference does not cover, stays here.
 SELECT ('NaN'::float4 = 'NaN'::float4) AS "NaN_eq_NaN_float4",
        ('NaN'::float8 = 'NaN'::float8) AS "NaN_eq_NaN_float8";
  NaN_eq_NaN_float4 | NaN_eq_NaN_float8 
 -------------------+-------------------
  t                 | t
 (1 row)
-
-SELECT 'float4'::text AS float_type, 'int2'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
-FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
-UNION ALL
-SELECT 'float4'::text AS float_type, 'int4'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
-FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
-UNION ALL
-SELECT 'float4'::text AS float_type, 'int8'::text AS int_type, bool_and('NaN'::float4 > n AND n < 'NaN'::float4 AND 'NaN'::float4 >= n AND n <= 'NaN'::float4 AND NOT ('NaN'::float4 = n) AND NOT (n = 'NaN'::float4) AND 'NaN'::float4 <> n AND n <> 'NaN'::float4 AND NOT ('NaN'::float4 < n) AND NOT (n > 'NaN'::float4)) AS nan_above_all_ints
-FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int2'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
-FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int4'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
-FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int8'::text AS int_type, bool_and('NaN'::float8 > n AND n < 'NaN'::float8 AND 'NaN'::float8 >= n AND n <= 'NaN'::float8 AND NOT ('NaN'::float8 = n) AND NOT (n = 'NaN'::float8) AND 'NaN'::float8 <> n AND n <> 'NaN'::float8 AND NOT ('NaN'::float8 < n) AND NOT (n > 'NaN'::float8)) AS nan_above_all_ints
-FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
-ORDER BY 1, 2;
- float_type | int_type | nan_above_all_ints 
-------------+----------+--------------------
- float4     | int2     | t
- float4     | int4     | t
- float4     | int8     | t
- float8     | int2     | t
- float8     | int4     | t
- float8     | int8     | t
-(6 rows)
-
--- T019 [US2] -Infinity < every integer < +Infinity, for all 6 float x int
--- pairs, both operand orders, at each type's min, -1, 0, 1 and max.
--- Expected: true on every row.
-SELECT 'float4'::text AS float_type, 'int2'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
-FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
-UNION ALL
-SELECT 'float4'::text AS float_type, 'int4'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
-FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
-UNION ALL
-SELECT 'float4'::text AS float_type, 'int8'::text AS int_type, bool_and('-Infinity'::float4 < n AND n > '-Infinity'::float4 AND 'Infinity'::float4 > n AND n < 'Infinity'::float4 AND NOT ('-Infinity'::float4 = n) AND NOT (n = 'Infinity'::float4)) AS inf_bounds_all_ints
-FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int2'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
-FROM (VALUES ((-32768)::int2), ((-1)::int2), (0::int2), (1::int2), (32767::int2)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int4'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
-FROM (VALUES ((-2147483648)::int4), ((-1)::int4), (0::int4), (1::int4), (2147483647::int4)) AS v(n)
-UNION ALL
-SELECT 'float8'::text AS float_type, 'int8'::text AS int_type, bool_and('-Infinity'::float8 < n AND n > '-Infinity'::float8 AND 'Infinity'::float8 > n AND n < 'Infinity'::float8 AND NOT ('-Infinity'::float8 = n) AND NOT (n = 'Infinity'::float8)) AS inf_bounds_all_ints
-FROM (VALUES ((-9223372036854775808)::int8), ((-1)::int8), (0::int8), (1::int8), (9223372036854775807::int8)) AS v(n)
-ORDER BY 1, 2;
- float_type | int_type | inf_bounds_all_ints 
-------------+----------+---------------------
- float4     | int2     | t
- float4     | int4     | t
- float4     | int8     | t
- float8     | int2     | t
- float8     | int4     | t
- float8     | int8     | t
-(6 rows)
 
 -- T020 [US2] Add precision boundary transitivity test (16777216 boundary for float4)
 SELECT

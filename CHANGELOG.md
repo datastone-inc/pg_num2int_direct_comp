@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `float_int_ops`: transitivity tests now check stored float values at the float4 (2^24) and float8 (2^53) precision limits, where rounding comparisons would break transitivity, for int4 × float4, int8 × float8 and int8 × float4 (each reports how many nearby integers equal the stored value, expected at most 1); NaN and ±Infinity ordering is checked for all six float × int pairs in both operand orders; per-pair btree family completeness and MERGES checks list offenders instead of recording a count.
 - `extension_lifecycle`: the GUC test now runs against the registered name (it recorded an error and identical plans before) and checks that a misspelled name is rejected; the post-`DROP EXTENSION` check also covers the same-type entries added to `float_ops` and `integer_ops`.
+- `comparison_exactness`: Check 3 (operator functions, column vs column) now covers both operand orders, so the `float OP int` operators are checked against the exact reference too; it reports how many cases it ran. `ex_float` now has `Infinity` and `-Infinity` for both float types. The hand-written NaN/Infinity checks in `float_int_ops` (T018/T019) now point here.
 - `extension_lifecycle`, `doc_examples`: the GUC blocks `LOAD` the library first, so `SHOW` and the misspelled-name check no longer depend on earlier statements in the file having used an operator.
 
 ## [1.0.0] - 2026-11-27
