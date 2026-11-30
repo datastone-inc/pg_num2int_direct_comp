@@ -13,11 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Action needed if you set the camelCase name.** There is no alias. A `pg_num2int_direct_comp.enableSupportFunctions` value persisted in `postgresql.conf` or with `ALTER DATABASE ... SET` / `ALTER ROLE ... SET` is now an unknown name under the reserved prefix: when the library loads, PostgreSQL drops it with a `WARNING` and the setting reverts to its default, so the optimization turns back on. Re-set it under `pg_num2int_direct_comp.enable_support_functions` (and `RESET` or remove the old name).
 - README: `<>` is not in the btree operator families (btree has strategies 1-5 only); the GUC example's `EXPLAIN` output now matches what the server prints.
 
+### Changed
+
+- The `DROP EXTENSION` cleanup trigger now lists only the 90 operator family entries whose operator or support function is a core object. The other 156 DROPs targeted entries that PostgreSQL already removes when `DROP EXTENSION` drops the extension's own operators and functions (every int × float entry and every hash family entry). The 1.0.0 install script is changed in place, with no upgrade script: an existing 1.0.0 installation keeps the longer list, which removes the same entries.
+
 ### Tests
 
 - `float_int_ops`: transitivity tests now check stored float values at the float4 (2^24) and float8 (2^53) precision limits, where rounding comparisons would break transitivity, for int4 × float4, int8 × float8 and int8 × float4 (each reports how many nearby integers equal the stored value, expected at most 1); NaN and ±Infinity ordering is checked for all six float × int pairs in both operand orders; per-pair btree family completeness and MERGES checks list offenders instead of recording a count.
 - `extension_lifecycle`: the GUC test now runs against the registered name (it recorded an error and identical plans before) and checks that a misspelled name is rejected; the post-`DROP EXTENSION` check also covers the same-type entries added to `float_ops` and `integer_ops`.
 - `comparison_exactness`: Check 3 (operator functions, column vs column) now covers both operand orders, so the `float OP int` operators are checked against the exact reference too; it reports how many cases it ran. `ex_float` now has `Infinity` and `-Infinity` for both float types. The hand-written NaN/Infinity checks in `float_int_ops` (T018/T019) now point here.
+- `extension_lifecycle`: the post-`DROP EXTENSION` check no longer lists the entries it expects to be gone. It snapshots `pg_amop` and `pg_amproc` (all access methods and families) in a fresh database made from `template0`, installs the extension, prints what it added, and checks that `DROP EXTENSION` restores the snapshot exactly, that a reinstall matches the first install, and that every upgrade path to the default version matches a fresh install (none exist for 1.0.0). The comparison also covers the extension's member objects and the planner-relevant properties of its operators and functions.
 - `extension_lifecycle`, `doc_examples`: the GUC blocks `LOAD` the library first, so `SHOW` and the misspelled-name check no longer depend on earlier statements in the file having used an operator.
 
 ## [1.0.0] - 2026-11-27

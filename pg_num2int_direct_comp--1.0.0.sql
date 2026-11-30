@@ -2490,9 +2490,9 @@ ALTER OPERATOR FAMILY integer_ops USING btree ADD
 -- NOTE: Adding built-in integer operators here is safe because the custom
 -- cross-type operators defined above ensure correct equality semantics.
 --
--- NOTE: Built-in operators added here do not create extension dependencies,
--- so DROP EXTENSION won't automatically remove them. Cleanup is handled by
--- the pg_num2int_direct_comp_cleanup() event trigger defined below.
+-- NOTE: Every operator and function added here belongs to the extension, so
+-- DROP EXTENSION removes these entries along with them; the cleanup event
+-- trigger defined below has no DROPs for the hash families.
 -- ============================================================================
 
 -- Add numeric = int operators to numeric_ops hash family
@@ -2573,16 +2573,19 @@ ALTER OPERATOR FAMILY float_ops USING hash ADD
 -- (Verified empirically: an externally-owned sql_drop trigger fires
 -- during DROP EXTENSION, but an extension-owned one does not.)
 --
--- Hardcoded list: the entries this extension adds fall into two categories
--- and the cleanup must handle both:
---   (a) cross-type entries referencing extension-owned operators (e.g.
---       numeric < int4 in numeric_ops).
---   (b) same-type entries referencing core operators (e.g. int2 < int2 in
---       numeric_ops, added for merge-join sort compatibility).
--- Neither category is tracked via pg_depend, and PG offers no other
--- catalog signal distinguishing core-installed entries from extension-
--- added ones in the same family. So every ADD here must have a matching
--- DROP in the list below.
+-- Hardcoded list: the entries this extension adds fall into two categories,
+-- and only the second needs a DROP here:
+--   (a) entries whose operator or support function belongs to the
+--       extension (e.g. numeric < int4 in numeric_ops, every int x float
+--       entry, and every hash family entry). DROP EXTENSION drops that
+--       operator or function, and PostgreSQL removes the pg_amop /
+--       pg_amproc rows that depend on it, so no DROP is listed for them.
+--   (b) entries whose operator or support function is a core object (e.g.
+--       int2 < int2 in numeric_ops, added for merge-join sort
+--       compatibility). Nothing the extension owns depends on them, and PG
+--       offers no catalog signal distinguishing them from core-installed
+--       entries in the same family, so every such ADD must have a matching
+--       DROP in the list below.
 --
 -- Targeting guard: current_query() is matched against a regex with word-
 -- boundary (\m...\M) anchors so that DROP EXTENSION of an unrelated
@@ -2600,10 +2603,11 @@ ALTER OPERATOR FAMILY float_ops USING hash ADD
 -- installs) while letting permission, lock-conflict, and internal errors
 -- propagate. WHEN OTHERS would silently mask catalog-corruption bugs.
 --
--- VALIDATION: extension_lifecycle.sql verifies DROP/CREATE cycles succeed
--- and that targeted families have zero orphan rows post-drop. Adding an
--- ALTER OPERATOR FAMILY ADD without a matching DROP here will fail the
--- second CREATE EXTENSION with "operator already exists".
+-- VALIDATION: extension_lifecycle.sql ("Catalog Snapshot Tests") diffs the
+-- whole pg_amop / pg_amproc catalog after DROP EXTENSION against a snapshot
+-- taken before the extension was installed. A category (b) ADD without a
+-- matching DROP here shows up there as a leftover row, and the next CREATE
+-- EXTENSION fails with "operator already exists".
 -- ============================================================================
 
 CREATE FUNCTION pg_num2int_direct_comp_cleanup()
@@ -2667,20 +2671,6 @@ DECLARE
         'ALTER OPERATOR FAMILY numeric_ops USING btree DROP OPERATOR 4 (int8, int4)',
         'ALTER OPERATOR FAMILY numeric_ops USING btree DROP OPERATOR 5 (int8, int4)',
         'ALTER OPERATOR FAMILY numeric_ops USING btree DROP FUNCTION 1 (int8, int4)',
-        -- Hash numeric_ops: integer hash functions
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 1 (int2, int2)',
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 2 (int2, int2)',
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 1 (int4, int4)',
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 2 (int4, int4)',
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 1 (int8, int8)',
-        'ALTER OPERATOR FAMILY numeric_ops USING hash DROP FUNCTION 2 (int8, int8)',
-        -- Hash float_ops: integer hash functions
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 1 (int2, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 2 (int2, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 1 (int4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 2 (int4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 1 (int8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING hash DROP FUNCTION 2 (int8, int8)',
         -- Btree integer_ops: numeric×numeric operators
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (numeric, numeric)',
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (numeric, numeric)',
@@ -2708,82 +2698,6 @@ DECLARE
         'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int8, int8)',
         'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int8, int8)',
         'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int8, int8)',
-        -- Btree float_ops: int×float cross-type operators (NEW in v2.0)
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float4, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float4, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float4, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int2, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int4, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int8, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int8, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int8, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int8, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int8, float4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int8, float4)',
-
-        -- (continued from float_ops above - both float4 and float8 operators)
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float8, int2)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float8, int4)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float8, int8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int2, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int4, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (int8, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (int8, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (int8, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (int8, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (int8, float8)',
-        'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (int8, float8)',
-
         -- Btree integer_ops: float×float same-type operators (NEW in v2.0)
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float4, float4)',
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float4, float4)',
@@ -2796,81 +2710,7 @@ DECLARE
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float8, float8)',
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float8, float8)',
         'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float8, float8)',
-
-        -- Btree integer_ops: int×float cross-type operators (NEW in v2.0)
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float4, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float4, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float4, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int2, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int4, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int8, float4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float8, int2)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float8, int4)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float8, int8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int2, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int4, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 1 (int8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 2 (int8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 3 (int8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 4 (int8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP OPERATOR 5 (int8, float8)',
-        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (int8, float8)'
+        'ALTER OPERATOR FAMILY integer_ops USING btree DROP FUNCTION 1 (float8, float8)'
     ];
     stmt text;
 BEGIN

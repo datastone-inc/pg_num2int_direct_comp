@@ -31,7 +31,7 @@
 - [X] T004 Add int x float4 operators to float_ops btree family in pg_num2int_direct_comp--1.0.0.sql
 - [X] T005 Add int x float8 operators to float_ops btree family in pg_num2int_direct_comp--1.0.0.sql
 - [X] T006 Add float4/float8 same-type and cross-type operators to integer_ops btree family in pg_num2int_direct_comp--1.0.0.sql
-- [X] T007 Extend event trigger cleanup array with new btree family DROP statements in pg_num2int_direct_comp--1.0.0.sql
+- [X] T007 Extend event trigger cleanup array with new btree family DROP statements in pg_num2int_direct_comp--1.0.0.sql — *record: on 2026-11-29 the DROPs for the int x float entries were removed again. Those entries reference the extension's own operators and functions, so DROP EXTENSION removes them by dependency; only the same-type entries that reference core operators (int x int in float_ops, float x float in integer_ops) still need a DROP*
 - [X] T007a Add GUC parameter `pg_num2int_direct_comp.enable_support_functions` with DefineCustomBoolVariable in _PG_init() — *renumbered from a duplicate T008; record: it was registered as `enableSupportFunctions` until fix/002-verify-tasks (2026-11-27), which also reserves the prefix*
 - [X] T007b [P] Add GUC checks to SupportRequestSimplify and SupportRequestIndexCondition functions — *renumbered from a duplicate T009; record: the SupportRequestIndexCondition handler was later removed by feature 003 (a5851c9), so only the Simplify check remains*
 - [X] T007c Add MERGES property to all equality operators to enable merge join optimization — *renumbered from a duplicate T010; record: =(int2,float4), =(int2,float8) and =(int4,float8) lacked MERGES until 3737329 (2026-11-25)*
@@ -115,7 +115,7 @@
 - [X] T032a [P] Add GUC configuration testing to sql/extension_lifecycle.sql (SHOW, SET, enable/disable verification)
 - [X] T033 [P] Update expected/extension_lifecycle.out with new cleanup verification
 - [X] T034 Run full regression suite: make installcheck
-- [X] T035 Verify all pg_amop entries removed after DROP EXTENSION via catalog query — *record: until 2026-11-27 the query covered only the int x float entries; it now also covers the int same-type entries in float_ops and the float same-type entries in integer_ops*
+- [X] T035 Verify all pg_amop entries removed after DROP EXTENSION via catalog query — *record: until 2026-11-27 the query covered only the int x float entries; it now also covers the int same-type entries in float_ops and the float same-type entries in integer_ops. On 2026-11-29 the hand-written queries were replaced by a diff of the whole pg_amop/pg_amproc catalog against a snapshot taken in a fresh template0 database before the first install (all access methods and families), plus reinstall and upgrade-path comparisons*
 - [X] T036 Run quickstart.md validation: execute all code blocks and verify expected output — *record: quickstart.md used the nonexistent `float4_ops` family and listed the deleted doc/api-reference.md until 2026-11-27; the merge join block was re-run then and shows Merge Join*
 
 ---
