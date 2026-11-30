@@ -158,53 +158,63 @@ SELECT '-Infinity'::float8 < 10::int8 AS "NegInf_float8_lt_int8_true";
 -- Phase 3: User Story 1 - Catalog Verification Tests (T012-T014a)
 --
 
--- T012 [US1] Add pg_amop catalog verification query for float_ops btree (expect 125 entries: 95 from 1.0.0, 30 cross-width int from 1.0.1)
-SELECT COUNT(*) AS "float_ops_btree_operators"
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
-
--- T013 [US1] Remove duplicate float8_ops test (PostgreSQL only has one float_ops family)
--- This test is now covered by T012 above
-
--- T014 [US1] Add pg_amop catalog verification query for integer_ops btree float entries (expect 160 entries: 150 from 1.0.0, 10 float4 x float8 from 1.0.1)
-SELECT COUNT(*) AS "integer_ops_btree_operators"
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
+-- T012/T014 [US1] float_ops and integer_ops btree registration. The number
+-- of entries the extension adds to each family is printed by the catalog
+-- snapshot in extension_lifecycle ("footprint"), which counts only what
+-- CREATE EXTENSION added, so core PostgreSQL's own entries do not move it.
+-- The whole-family counts that used to be here also counted core entries.
+-- (T013 was removed: PostgreSQL has one float_ops family.)
 
 -- T012/T014 per-pair check: every int x float pair, in both directions, must
--- have strategies 1-5 and support FUNCTION 1 in both float_ops and integer_ops.
--- Lists any incomplete pair; expected result is no rows.
+-- have strategies 1-5 held by < <= = >= > of that pair, and support
+-- FUNCTION 1, in both float_ops and integer_ops. Lists any pair that does
+-- not; expected result is no rows.
 WITH fam(opfname) AS (VALUES ('float_ops'), ('integer_ops')),
      it(t) AS (VALUES ('int2'::regtype), ('int4'::regtype), ('int8'::regtype)),
      ft(t) AS (VALUES ('float4'::regtype), ('float8'::regtype)),
      pairs(l, r) AS (SELECT it.t, ft.t FROM it, ft UNION ALL SELECT ft.t, it.t FROM it, ft),
      f AS (SELECT o.oid, o.opfname FROM pg_opfamily o JOIN fam USING (opfname)
-           WHERE o.opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'))
-SELECT f.opfname, p.l AS lefttype, p.r AS righttype,
-       (SELECT array_agg(amopstrategy ORDER BY amopstrategy) FROM pg_amop
-         WHERE amopfamily = f.oid AND amoplefttype = p.l AND amoprighttype = p.r) AS strategies,
-       EXISTS (SELECT 1 FROM pg_amproc
-         WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
-           AND amprocnum = 1) AS has_cmp_func
-FROM f, pairs p
-WHERE (SELECT array_agg(amopstrategy ORDER BY amopstrategy) FROM pg_amop
-        WHERE amopfamily = f.oid AND amoplefttype = p.l AND amoprighttype = p.r)
-      IS DISTINCT FROM ARRAY[1,2,3,4,5]::int2[]
-   OR NOT EXISTS (SELECT 1 FROM pg_amproc
-        WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
-          AND amprocnum = 1)
+           WHERE o.opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree')),
+     got AS (
+       SELECT f.opfname, p.l, p.r,
+              (SELECT string_agg(a.amopstrategy || ':' || o.oprname, ' ' ORDER BY a.amopstrategy)
+                 FROM pg_amop a JOIN pg_operator o ON o.oid = a.amopopr
+                WHERE a.amopfamily = f.oid AND a.amoplefttype = p.l AND a.amoprighttype = p.r
+                  AND o.oprleft = p.l AND o.oprright = p.r) AS strategies,
+              EXISTS (SELECT 1 FROM pg_amproc
+                WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
+                  AND amprocnum = 1) AS has_cmp_func
+       FROM f, pairs p)
+SELECT opfname, l AS lefttype, r AS righttype, strategies, has_cmp_func
+FROM got
+WHERE strategies IS DISTINCT FROM '1:< 2:<= 3:= 4:>= 5:>' OR NOT has_cmp_func
 ORDER BY 1, 2, 3;
 
--- T014a [US1] Every int x float equality operator must be MERGES (FR-008).
--- Lists any that are not; expected result is no rows.
-SELECT oprleft::regtype, oprright::regtype
-FROM pg_operator
-WHERE oprname = '='
-  AND ((oprleft IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
-        AND oprright IN ('float4'::regtype, 'float8'::regtype))
-    OR (oprleft IN ('float4'::regtype, 'float8'::regtype)
-        AND oprright IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)))
-  AND NOT oprcanmerge
+-- Every btree entry in the three families the extension extends, core and
+-- extension alike, must hold the operator its strategy means (1 <, 2 <=,
+-- 3 =, 4 >=, 5 >) for the entry's own types. Lists any that do not;
+-- expected result is no rows.
+SELECT f.opfname, a.amopstrategy, a.amopopr::regoperator AS operator
+FROM pg_amop a
+JOIN pg_opfamily f ON f.oid = a.amopfamily
+JOIN pg_am m ON m.oid = f.opfmethod
+JOIN pg_operator o ON o.oid = a.amopopr
+WHERE m.amname = 'btree' AND a.amoppurpose = 's'
+  AND f.opfname IN ('float_ops', 'integer_ops', 'numeric_ops')
+  AND (o.oprname IS DISTINCT FROM (ARRAY['<', '<=', '=', '>=', '>'])[a.amopstrategy]
+       OR o.oprleft <> a.amoplefttype OR o.oprright <> a.amoprighttype)
+ORDER BY 1, 2, 3;
+
+-- T014a [US1] Every int x float equality operator must exist and be MERGES
+-- (FR-008). Lists any pair whose = is missing or not MERGES; expected
+-- result is no rows.
+WITH it(t) AS (VALUES ('int2'::regtype), ('int4'::regtype), ('int8'::regtype)),
+     ft(t) AS (VALUES ('float4'::regtype), ('float8'::regtype)),
+     pairs(l, r) AS (SELECT it.t, ft.t FROM it, ft UNION ALL SELECT ft.t, it.t FROM it, ft)
+SELECT p.l AS lefttype, p.r AS righttype, o.oid IS NOT NULL AS exists, o.oprcanmerge
+FROM pairs p
+LEFT JOIN pg_operator o ON o.oprname = '=' AND o.oprleft = p.l AND o.oprright = p.r
+WHERE o.oid IS NULL OR NOT o.oprcanmerge
 ORDER BY 1, 2;
 
 --

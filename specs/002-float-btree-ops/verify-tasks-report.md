@@ -15,6 +15,8 @@
 | Extension hooks | none (`.specify/extensions.yml` absent) |
 | Walkthrough | not run (step 6 and step 7 skipped by the caller's brief) |
 
+**Citations** — *record (2026-11-30):* this is a point-in-time audit. Every `file:line` citation in it refers to the tree at 394a675, and later commits on `fix/002-verify-tasks` move most of them. Read a cited line with `git show 394a675:<file>`, not in the working tree. The Resolution section and the record notes cite no line numbers.
+
 **Parsing warnings**
 
 - `WARNING: duplicate task IDs`: T008, T009 and T010 each appear twice, at lines 35/51, 36/52 and 37/53. In this report the Phase 2 ones are `T008(P2)`, `T009(P2)` and `T010(P2)`, and the Phase 3 ones are `T008(US1)`, `T009(US1)` and `T010(US1)`.
