@@ -161,15 +161,8 @@ SELECT i.val_int4, f.val_float8
 FROM merge_int_float i
 JOIN merge_float_test f ON i.val_int4 = f.val_float8;
 
--- Verify btree operator family registrations
-\echo '=== Test 6: Btree Family Registration Verification ==='
-SELECT COUNT(*) as float_ops_operators
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
-
-SELECT COUNT(*) as integer_ops_operators
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
+-- Btree family registration is checked per type pair in float_int_ops
+-- (T012/T014) and counted in extension_lifecycle's catalog footprint.
 
 -- Test MERGES property on equality operators (required for merge joins)
 \echo '=== Test 7: MERGES Property Verification ==='

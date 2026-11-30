@@ -156,4 +156,4 @@ From `pg_num2int_direct_comp.c`:
 3. Simplifies future maintenance
 4. No functionality loss
 
-The GUC `pg_num2int_direct_comp.enableSupportFunctions` should continue to control `SupportRequestSimplify` behavior.
+The GUC `pg_num2int_direct_comp.enableSupportFunctions` should continue to control `SupportRequestSimplify` behavior. — *record: the GUC was registered as `enableSupportFunctions` until fix/002-verify-tasks (2026-11-27); it is now `pg_num2int_direct_comp.enable_support_functions`, the name the README documents*

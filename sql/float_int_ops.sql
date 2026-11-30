@@ -158,59 +158,112 @@ SELECT '-Infinity'::float8 < 10::int8 AS "NegInf_float8_lt_int8_true";
 -- Phase 3: User Story 1 - Catalog Verification Tests (T012-T014a)
 --
 
--- T012 [US1] Add pg_amop catalog verification query for float_ops btree (expect 95 entries)
-SELECT COUNT(*) AS "float_ops_btree_operators"
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
+-- T012/T014 [US1] float_ops and integer_ops btree registration. The number
+-- of entries the extension adds to each family is printed by the catalog
+-- snapshot in extension_lifecycle ("footprint"), which counts only what
+-- CREATE EXTENSION added, so core PostgreSQL's own entries do not move it.
+-- The whole-family counts that used to be here also counted core entries.
+-- (T013 was removed: PostgreSQL has one float_ops family.)
 
--- T013 [US1] Remove duplicate float8_ops test (PostgreSQL only has one float_ops family)
--- This test is now covered by T012 above
+-- T012/T014 per-pair check: every int x float pair, in both directions, must
+-- have strategies 1-5 held by < <= = >= > of that pair, and support
+-- FUNCTION 1, in both float_ops and integer_ops. Lists any pair that does
+-- not; expected result is no rows.
+WITH fam(opfname) AS (VALUES ('float_ops'), ('integer_ops')),
+     it(t) AS (VALUES ('int2'::regtype), ('int4'::regtype), ('int8'::regtype)),
+     ft(t) AS (VALUES ('float4'::regtype), ('float8'::regtype)),
+     pairs(l, r) AS (SELECT it.t, ft.t FROM it, ft UNION ALL SELECT ft.t, it.t FROM it, ft),
+     f AS (SELECT o.oid, o.opfname FROM pg_opfamily o JOIN fam USING (opfname)
+           WHERE o.opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree')),
+     got AS (
+       SELECT f.opfname, p.l, p.r,
+              (SELECT string_agg(a.amopstrategy || ':' || o.oprname, ' ' ORDER BY a.amopstrategy)
+                 FROM pg_amop a JOIN pg_operator o ON o.oid = a.amopopr
+                WHERE a.amopfamily = f.oid AND a.amoplefttype = p.l AND a.amoprighttype = p.r
+                  AND o.oprleft = p.l AND o.oprright = p.r) AS strategies,
+              EXISTS (SELECT 1 FROM pg_amproc
+                WHERE amprocfamily = f.oid AND amproclefttype = p.l AND amprocrighttype = p.r
+                  AND amprocnum = 1) AS has_cmp_func
+       FROM f, pairs p)
+SELECT opfname, l AS lefttype, r AS righttype, strategies, has_cmp_func
+FROM got
+WHERE strategies IS DISTINCT FROM '1:< 2:<= 3:= 4:>= 5:>' OR NOT has_cmp_func
+ORDER BY 1, 2, 3;
 
--- T014 [US1] Add pg_amop catalog verification query for integer_ops btree float entries (expect 150 entries)
-SELECT COUNT(*) AS "integer_ops_btree_operators"
-FROM pg_amop
-WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
+-- Every btree entry in the three families the extension extends, core and
+-- extension alike, must hold the operator its strategy means (1 <, 2 <=,
+-- 3 =, 4 >=, 5 >) for the entry's own types. Lists any that do not;
+-- expected result is no rows.
+SELECT f.opfname, a.amopstrategy, a.amopopr::regoperator AS operator
+FROM pg_amop a
+JOIN pg_opfamily f ON f.oid = a.amopfamily
+JOIN pg_am m ON m.oid = f.opfmethod
+JOIN pg_operator o ON o.oid = a.amopopr
+WHERE m.amname = 'btree' AND a.amoppurpose = 's'
+  AND f.opfname IN ('float_ops', 'integer_ops', 'numeric_ops')
+  AND (o.oprname IS DISTINCT FROM (ARRAY['<', '<=', '=', '>=', '>'])[a.amopstrategy]
+       OR o.oprleft <> a.amoplefttype OR o.oprright <> a.amoprighttype)
+ORDER BY 1, 2, 3;
 
--- T014a [US1] Add pg_operator verification query to confirm MERGES property on equality operators
-SELECT COUNT(*) AS "equality_ops_with_merges"
-FROM pg_operator
-WHERE oprname = '='
-  AND (oprleft IN (SELECT oid FROM pg_type WHERE typname IN ('int2', 'int4', 'int8', 'float4', 'float8'))
-       OR oprright IN (SELECT oid FROM pg_type WHERE typname IN ('int2', 'int4', 'int8', 'float4', 'float8')))
-  AND oprcanmerge = true;
+-- T014a [US1] Every int x float equality operator must exist and be MERGES
+-- (FR-008). Lists any pair whose = is missing or not MERGES; expected
+-- result is no rows.
+WITH it(t) AS (VALUES ('int2'::regtype), ('int4'::regtype), ('int8'::regtype)),
+     ft(t) AS (VALUES ('float4'::regtype), ('float8'::regtype)),
+     pairs(l, r) AS (SELECT it.t, ft.t FROM it, ft UNION ALL SELECT ft.t, it.t FROM it, ft)
+SELECT p.l AS lefttype, p.r AS righttype, o.oid IS NOT NULL AS exists, o.oprcanmerge
+FROM pairs p
+LEFT JOIN pg_operator o ON o.oprname = '=' AND o.oprleft = p.l AND o.oprright = p.r
+WHERE o.oid IS NULL OR NOT o.oprcanmerge
+ORDER BY 1, 2;
 
 --
 -- Phase 4: User Story 2 - Transitivity Tests (T016-T020a)
 --
 
--- T016 [US2] Add transitivity test for int4 = float4 = int4 chain
--- Create test scenario: if a = b and b = c, then a = c
-SELECT
-  (42::int4 = 42.0::float4) AS "int4_eq_float4",
-  (42.0::float4 = 42::int4) AS "float4_eq_int4_reverse",
-  (42::int4 = 42::int4) AS "int4_eq_int4_transitive"
-WHERE 42::int4 = 42.0::float4 AND 42.0::float4 = 42::int4;
+-- T016 [US2] Transitivity for int4 = float4 = int4 near the float4 precision
+-- limit. For each stored float4 value, the 7 distinct integers around it are
+-- compared: at most one may equal it (ints_equal <= 1). Since the candidates
+-- are distinct, that is what makes a = f AND f = c imply a = c. Rounding
+-- comparisons would equate several integers with one float4 above 2^24 and
+-- break this.
+WITH f(v) AS (VALUES (16777216::float4), (16777218::float4), (16777220::float4), (33554432::float4), (-16777218::float4), (2147483520::float4), (0.5::float4)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int4 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT f.v AS stored_float4,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
 
--- T017 [US2] Add transitivity test for int8 = float8 = int8 chain
-SELECT
-  (1000000::int8 = 1000000.0::float8) AS "int8_eq_float8",
-  (1000000.0::float8 = 1000000::int8) AS "float8_eq_int8_reverse",
-  (1000000::int8 = 1000000::int8) AS "int8_eq_int8_transitive"
-WHERE 1000000::int8 = 1000000.0::float8 AND 1000000.0::float8 = 1000000::int8;
+-- T017 [US2] Transitivity for int8 = float8 = int8 near the float8 precision
+-- limit (2^53), same method as T016
+WITH f(v) AS (VALUES (9007199254740992::float8), (9007199254740994::float8), (18014398509481984::float8), (-9007199254740994::float8), (9223372036854774784::float8), (0.5::float8)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int8 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT f.v AS stored_float8,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
 
--- T018 [US2] Add NaN transitivity test (NaN = NaN, NaN > all non-NaN)
-SELECT
-  ('NaN'::float4 = 'NaN'::float4) AS "NaN_eq_NaN_float4",
-  ('NaN'::float8 = 'NaN'::float8) AS "NaN_eq_NaN_float8",
-  ('NaN'::float4 > 999999::int4) AS "NaN_gt_maxint",
-  ('NaN'::float8 > 999999::int8) AS "NaN_gt_maxint8";
+-- T017a [US2] Transitivity for int8 = float4 = int8, the third pair where the
+-- int type is wider than the float mantissa, same method as T016. Values run
+-- from the float4 limit (2^24) to the largest float4 below 2^63.
+WITH f(v) AS (VALUES (16777216::float4), (16777218::float4), (33554432::float4), (-16777218::float4), (4611686018427387904::float4), (9223371487098961920::float4), (-9223371487098961920::float4), (0.5::float4)),
+     cand AS (SELECT f.v, (round(f.v::float8)::int8 + d)::int8 AS n
+              FROM f, generate_series(-3, 3) AS d)
+SELECT f.v AS stored_float4,
+       (SELECT count(*) FROM cand x WHERE x.v = f.v AND x.n = f.v) AS ints_equal
+FROM f
+ORDER BY f.v;
 
--- T019 [US2] Add +/-Infinity ordering test (-Inf < all ints < +Inf)
-SELECT
-  ('-Infinity'::float4 < (-2147483648)::int4) AS "negInf_lt_minint4",
-  ('Infinity'::float4 > 2147483647::int4) AS "posInf_gt_maxint4",
-  ('-Infinity'::float8 < (-9223372036854775808)::int8) AS "negInf_lt_minint8",
-  ('Infinity'::float8 > 9223372036854775807::int8) AS "posInf_gt_maxint8";
+-- T018 [US2] NaN sorts above every integer (btree convention), and
+-- T019 [US2] -Infinity < every integer < +Infinity: checked for all 6 float x
+-- int pairs, all six operators and both operand orders, against an exact
+-- reference, by comparison_exactness Check 3 (ex_float holds NaN and
+-- +/-Infinity for both float types). Only NaN = NaN, a core float property
+-- the reference does not cover, stays here.
+SELECT ('NaN'::float4 = 'NaN'::float4) AS "NaN_eq_NaN_float4",
+       ('NaN'::float8 = 'NaN'::float8) AS "NaN_eq_NaN_float8";
 
 -- T020 [US2] Add precision boundary transitivity test (16777216 boundary for float4)
 SELECT

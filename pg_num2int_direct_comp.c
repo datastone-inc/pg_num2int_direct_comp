@@ -411,7 +411,7 @@ _PG_init(void)
             (errmsg("pg_num2int_direct_comp: _PG_init() - registering OPEROID syscache callback")));
 
     /* Define GUC for enabling/disabling support functions */
-    DefineCustomBoolVariable("pg_num2int_direct_comp.enableSupportFunctions",
+    DefineCustomBoolVariable("pg_num2int_direct_comp.enable_support_functions",
                            "Enable SupportRequestSimplify optimization",
                            "When enabled, allows the extension to optimize queries by transforming "
                            "cross-type comparisons into same-type comparisons at plan time. "
@@ -423,6 +423,12 @@ _PG_init(void)
                            NULL,               /* check_hook */
                            NULL,               /* assign_hook */
                            NULL);              /* show_hook */
+
+    /*
+     * Reserve the prefix so a misspelled pg_num2int_direct_comp.* setting is
+     * reported instead of silently becoming a placeholder with no effect.
+     */
+    MarkGUCPrefixReserved("pg_num2int_direct_comp");
 
     CacheRegisterSyscacheCallback(OPEROID,
                                   operatorCacheInvalidationCallback,
@@ -1130,7 +1136,7 @@ num2int_support(PG_FUNCTION_ARGS) {
 
     /* Check if support functions are disabled via GUC */
     if (!enableSupportFunctions) {
-      elog(DEBUG1, "SupportRequestSimplify disabled by pg_num2int_direct_comp.enableSupportFunctions");
+      elog(DEBUG1, "SupportRequestSimplify disabled by pg_num2int_direct_comp.enable_support_functions");
       PG_RETURN_POINTER(NULL);
     }
 

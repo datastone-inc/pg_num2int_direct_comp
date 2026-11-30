@@ -6,6 +6,9 @@
 -- 1. OID stability: hardcoded PostgreSQL OIDs match the system catalog
 -- 2. Extension cleanup: event trigger removes operator family entries on DROP
 -- 3. Syscache invalidation: OID cache is refreshed after DROP/CREATE
+-- 4. Catalog snapshot: in a database made from template0, DROP EXTENSION
+--    restores pg_amop/pg_amproc exactly, a reinstall matches the first
+--    install, and every upgrade path matches a fresh install
 -- ============================================================================
 -- OID Stability Tests
 -- ============================================================================
@@ -253,49 +256,9 @@ SELECT 10::numeric = 10::int4 AS before_drop_test;
 -- DROP and recreate extension
 DROP EXTENSION pg_num2int_direct_comp;
 NOTICE:  pg_num2int_direct_comp: cleaned up operator family entries
--- Verify no operators remain in numeric_ops for int types
--- (These would have been added by the extension and should be cleaned up)
-SELECT COUNT(*) AS leftover_operators
-FROM pg_amop ao
-JOIN pg_opfamily of ON ao.amopfamily = of.oid
-JOIN pg_am am ON of.opfmethod = am.oid
-WHERE of.opfname = 'numeric_ops' 
-AND am.amname = 'btree'
-AND ao.amoplefttype = 'int4'::regtype
-AND ao.amoprighttype = 'int4'::regtype;
- leftover_operators 
---------------------
-                  0
-(1 row)
-
--- Verify no int×float operators remain in float_ops (new test for btree family integration)
-SELECT COUNT(*) AS leftover_float_ops
-FROM pg_amop ao
-JOIN pg_opfamily of ON ao.amopfamily = of.oid
-JOIN pg_am am ON of.opfmethod = am.oid
-WHERE of.opfname = 'float_ops' 
-AND am.amname = 'btree'
-AND ((ao.amoplefttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype) AND ao.amoprighttype IN ('float4'::regtype, 'float8'::regtype))
-     OR (ao.amoplefttype IN ('float4'::regtype, 'float8'::regtype) AND ao.amoprighttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)));
- leftover_float_ops 
---------------------
-                  0
-(1 row)
-
--- Verify no float×int operators remain in integer_ops (new test for btree family integration)  
-SELECT COUNT(*) AS leftover_integer_ops
-FROM pg_amop ao
-JOIN pg_opfamily of ON ao.amopfamily = of.oid
-JOIN pg_am am ON of.opfmethod = am.oid
-WHERE of.opfname = 'integer_ops'
-AND am.amname = 'btree'
-AND ((ao.amoplefttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype) AND ao.amoprighttype IN ('float4'::regtype, 'float8'::regtype))
-     OR (ao.amoplefttype IN ('float4'::regtype, 'float8'::regtype) AND ao.amoprighttype IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)));
- leftover_integer_ops 
-----------------------
-                    0
-(1 row)
-
+-- Post-DROP cleanup of the built-in operator families is checked against a
+-- pristine catalog snapshot in "Catalog Snapshot Tests" at the end of this
+-- file, for every access method and family.
 -- Recreate extension
 CREATE EXTENSION pg_num2int_direct_comp;
 -- Test functionality after reinstall
@@ -444,9 +407,18 @@ SELECT 'Extension lifecycle test passed' AS result;
 -- GUC Configuration Tests  
 -- ============================================================================
 -- Test that the GUC parameter works correctly for enabling/disabling optimizations
--- Check GUC exists and has correct default value
+-- The GUC is defined when the library loads, and SHOW and the reserved-prefix
+-- check below depend on that. Load it explicitly so this block does not rely
+-- on earlier statements in the file having used an operator (README: run
+-- LOAD first if you need the parameter visible earlier).
+LOAD 'pg_num2int_direct_comp';
+-- Check GUC exists and has correct default value (on)
 SHOW pg_num2int_direct_comp.enable_support_functions;
-ERROR:  unrecognized configuration parameter "pg_num2int_direct_comp.enable_support_functions"
+ pg_num2int_direct_comp.enable_support_functions 
+-------------------------------------------------
+ on
+(1 row)
+
 -- Test setting the GUC to different values
 SET pg_num2int_direct_comp.enable_support_functions = off;
 SHOW pg_num2int_direct_comp.enable_support_functions;
@@ -455,28 +427,35 @@ SHOW pg_num2int_direct_comp.enable_support_functions;
  off
 (1 row)
 
-SET pg_num2int_direct_comp.enable_support_functions = on;  
+SET pg_num2int_direct_comp.enable_support_functions = on;
 SHOW pg_num2int_direct_comp.enable_support_functions;
  pg_num2int_direct_comp.enable_support_functions 
 -------------------------------------------------
  on
 (1 row)
 
+-- The prefix is reserved: a misspelled name must be rejected, not silently
+-- accepted as a placeholder that does nothing
+SET pg_num2int_direct_comp.enable_support_function = off;
+ERROR:  invalid configuration parameter name "pg_num2int_direct_comp.enable_support_function"
+DETAIL:  "pg_num2int_direct_comp" is a reserved prefix.
 -- Create test table for optimization verification
 CREATE TEMPORARY TABLE guc_test (val int8);
 INSERT INTO guc_test VALUES (9007199254740992);
--- Test with optimizations disabled (should show cross-type comparison)
+-- With optimizations disabled the plan keeps the cross-type comparison
+-- (float8 constant compared to the bigint column by the extension operator)
 SET pg_num2int_direct_comp.enable_support_functions = off;
-EXPLAIN (VERBOSE, COSTS off) 
+EXPLAIN (VERBOSE, COSTS off)
 SELECT * FROM guc_test WHERE 9007199254740993.0::float8 = val;
-                      QUERY PLAN                       
--------------------------------------------------------
+                              QUERY PLAN                              
+----------------------------------------------------------------------
  Seq Scan on pg_temp.guc_test
    Output: val
-   Filter: (guc_test.val = '9007199254740992'::bigint)
+   Filter: ('9.007199254740992e+15'::double precision = guc_test.val)
 (3 rows)
 
--- Test with optimizations enabled (should show same-type comparison with transformed constant)
+-- With optimizations enabled the constant is rewritten to bigint and the
+-- native int8 = int8 operator is used
 SET pg_num2int_direct_comp.enable_support_functions = on;
 EXPLAIN (VERBOSE, COSTS off)
 SELECT * FROM guc_test WHERE 9007199254740993.0::float8 = val;
@@ -487,7 +466,8 @@ SELECT * FROM guc_test WHERE 9007199254740993.0::float8 = val;
    Filter: (guc_test.val = '9007199254740992'::bigint)
 (3 rows)
 
--- Verify actual query results are correct in both modes
+-- Query results must be the same in both modes
+-- (9007199254740993.0::float8 rounds to 2^53, which equals the stored value)
 SET pg_num2int_direct_comp.enable_support_functions = off;
 SELECT count(*) AS disabled_count FROM guc_test WHERE 9007199254740993.0::float8 = val;
  disabled_count 
@@ -503,10 +483,193 @@ SELECT count(*) AS enabled_count FROM guc_test WHERE 9007199254740993.0::float8 
 (1 row)
 
 -- Cleanup
+RESET pg_num2int_direct_comp.enable_support_functions;
 DROP TABLE guc_test;
-SELECT 'GUC configuration test passed' AS result;
-            result             
--------------------------------
- GUC configuration test passed
+-- ============================================================================
+-- Catalog Snapshot Tests
+-- ============================================================================
+-- The extension adds entries to built-in operator families (btree and hash
+-- numeric_ops, integer_ops, float_ops). pg_depend does not track them, so the
+-- event trigger's hand-written DROP list is the only thing that removes them.
+-- Instead of naming the entries it expects to be gone, this section diffs the
+-- whole pg_amop/pg_amproc catalog against a snapshot taken before the
+-- extension was ever installed, so a new ADD without a matching DROP, or a
+-- DROP that removes a core entry, shows up without editing this test.
+--
+-- contrib_regression already has the extension (earlier tests create it), so
+-- the baseline comes from a fresh database made from template0. Everything
+-- below runs in that database, in one session.
+SELECT current_database() AS regress_db \gset
+-- Quiet, so a database left behind by an aborted run doesn't change the output
+SET client_min_messages = warning;
+DROP DATABASE IF EXISTS n2i_lifecycle;
+RESET client_min_messages;
+CREATE DATABASE n2i_lifecycle TEMPLATE template0;
+\c n2i_lifecycle
+-- One row per catalog fact, keyed by names rather than OIDs so that a
+-- reinstall (new OIDs) compares equal:
+--   amop / amproc: every operator family entry, all access methods
+--   member:        every object the extension owns
+--   oper / func:   planner-relevant properties of the extension's operators
+--                  and functions (an upgrade that forgets MERGES, a support
+--                  function or a volatility marking shows up here)
+CREATE TEMP VIEW n2i_catalog AS
+SELECT 'amop'::text AS cat, am.amname::text AS am,
+       fn.nspname || '.' || f.opfname AS family,
+       a.amoplefttype::regtype::text AS lt, a.amoprighttype::regtype::text AS rt,
+       a.amopstrategy::int AS num, a.amoppurpose::text AS purpose,
+       a.amopopr::regoperator::text AS member,
+       coalesce(sf.opfname::text, '') AS extra
+FROM pg_amop a
+JOIN pg_opfamily f ON f.oid = a.amopfamily
+JOIN pg_namespace fn ON fn.oid = f.opfnamespace
+JOIN pg_am am ON am.oid = f.opfmethod
+LEFT JOIN pg_opfamily sf ON sf.oid = a.amopsortfamily
+UNION ALL
+SELECT 'amproc', am.amname, fn.nspname || '.' || f.opfname,
+       p.amproclefttype::regtype::text, p.amprocrighttype::regtype::text,
+       p.amprocnum::int, '', p.amproc::regprocedure::text, ''
+FROM pg_amproc p
+JOIN pg_opfamily f ON f.oid = p.amprocfamily
+JOIN pg_namespace fn ON fn.oid = f.opfnamespace
+JOIN pg_am am ON am.oid = f.opfmethod
+UNION ALL
+SELECT 'member', '', '', '', '', 0, '', pg_describe_object(d.classid, d.objid, d.objsubid), ''
+FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+WHERE d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+  AND e.extname = 'pg_num2int_direct_comp'
+UNION ALL
+SELECT 'oper', '', '', '', '', 0, '', o.oid::regoperator::text,
+       format('code=%s merges=%s hashes=%s com=%s neg=%s rest=%s join=%s',
+              o.oprcode, o.oprcanmerge, o.oprcanhash, o.oprcom::regoperator,
+              o.oprnegate::regoperator, o.oprrest, o.oprjoin)
+FROM pg_operator o JOIN pg_depend d ON d.classid = 'pg_operator'::regclass AND d.objid = o.oid
+JOIN pg_extension e ON e.oid = d.refobjid
+WHERE d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+  AND e.extname = 'pg_num2int_direct_comp'
+UNION ALL
+SELECT 'func', '', '', '', '', 0, '', pr.oid::regprocedure::text,
+       format('vol=%s strict=%s par=%s leak=%s support=%s ret=%s src=%s bin=%s',
+              pr.provolatile, pr.proisstrict, pr.proparallel, pr.proleakproof,
+              pr.prosupport, pr.prorettype::regtype, md5(pr.prosrc), pr.probin)
+FROM pg_proc pr JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = pr.oid
+JOIN pg_extension e ON e.oid = d.refobjid
+WHERE d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+  AND e.extname = 'pg_num2int_direct_comp';
+-- Rows in a but not b, and in b but not a, labelled
+CREATE FUNCTION pg_temp.n2i_diff(a text, b text)
+RETURNS TABLE (side text, cat text, am text, family text, lt text, rt text,
+               num int, purpose text, member text, extra text)
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN QUERY EXECUTE format(
+    'SELECT %1$L, * FROM (SELECT * FROM %1$s EXCEPT ALL SELECT * FROM %2$s) x
+     UNION ALL
+     SELECT %2$L, * FROM (SELECT * FROM %2$s EXCEPT ALL SELECT * FROM %1$s) y
+     ORDER BY 1, 2, 3, 4, 5, 6, 7, 8', a, b);
+END $$;
+-- Baseline: the stock catalog
+CREATE TEMP TABLE snap_base AS SELECT * FROM n2i_catalog;
+-- Install. The footprint is what the extension adds; it depends only on the
+-- install script, not on the PostgreSQL version, and a check that found
+-- nothing to compare would show up here as missing rows.
+CREATE EXTENSION pg_num2int_direct_comp;
+CREATE TEMP TABLE snap_install AS SELECT * FROM n2i_catalog;
+SELECT cat, am, family, count(*) AS added
+FROM (SELECT * FROM snap_install EXCEPT ALL SELECT * FROM snap_base) x
+GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+  cat   |  am   |         family         | added 
+--------+-------+------------------------+-------
+ amop   | btree | pg_catalog.float_ops   |   105
+ amop   | btree | pg_catalog.integer_ops |   115
+ amop   | btree | pg_catalog.numeric_ops |    75
+ amop   | hash  | pg_catalog.float_ops   |    12
+ amop   | hash  | pg_catalog.numeric_ops |     6
+ amproc | btree | pg_catalog.float_ops   |    21
+ amproc | btree | pg_catalog.integer_ops |    23
+ amproc | btree | pg_catalog.numeric_ops |    15
+ amproc | hash  | pg_catalog.float_ops   |     6
+ amproc | hash  | pg_catalog.numeric_ops |     6
+ func   |       |                        |   146
+ member |       |                        |   255
+ oper   |       |                        |   108
+(13 rows)
+
+-- CREATE EXTENSION must not remove anything (expected: none)
+SELECT * FROM (SELECT * FROM snap_base EXCEPT ALL SELECT * FROM snap_install) x;
+ cat | am | family | lt | rt | num | purpose | member | extra 
+-----+----+--------+----+----+-----+---------+--------+-------
+(0 rows)
+
+-- DROP must restore the stock catalog exactly. A row on the snap_base side
+-- means the cleanup removed a core entry; a row on the n2i_catalog side is a
+-- leftover (an ADD without a matching DROP). Expected: none.
+DROP EXTENSION pg_num2int_direct_comp;
+NOTICE:  pg_num2int_direct_comp: cleaned up operator family entries
+SELECT * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_base');
+ side | cat | am | family | lt | rt | num | purpose | member | extra 
+------+-----+----+--------+----+----+-----+---------+--------+-------
+(0 rows)
+
+-- Reinstall must match the first install, and DROP must clean up again.
+-- Expected: none, twice.
+CREATE EXTENSION pg_num2int_direct_comp;
+SELECT * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_install');
+ side | cat | am | family | lt | rt | num | purpose | member | extra 
+------+-----+----+--------+----+----+-----+---------+--------+-------
+(0 rows)
+
+DROP EXTENSION pg_num2int_direct_comp;
+NOTICE:  pg_num2int_direct_comp: cleaned up operator family entries
+SELECT * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_base');
+ side | cat | am | family | lt | rt | num | purpose | member | extra 
+------+-----+----+--------+----+----+-----+---------+--------+-------
+(0 rows)
+
+-- Upgrade paths: for every installable version with an update path to the
+-- default version, install it, ALTER EXTENSION UPDATE, and compare with the
+-- fresh install; then DROP and compare with the baseline. The statements
+-- run one at a time through \gexec, so the cleanup trigger sees a plain
+-- top-level DROP EXTENSION. The list of source versions is printed, so a
+-- new upgrade script changes this output. 1.0.1 has no full install script,
+-- so a fresh install also runs 1.0.0 plus the update, and the comparison
+-- with snap_install cannot fail until a version ships one; the DROP after
+-- the update still checks the update script's cleanup list.
+CREATE TEMP TABLE upgrade_paths AS
+SELECT p.source
+FROM pg_extension_update_paths('pg_num2int_direct_comp') p
+JOIN pg_available_extensions a ON a.name = 'pg_num2int_direct_comp'
+WHERE p.target = a.default_version AND p.path IS NOT NULL;
+SELECT source AS upgrade_from FROM upgrade_paths ORDER BY 1;
+ upgrade_from 
+--------------
+ 1.0.0
 (1 row)
 
+CREATE TEMP TABLE upgrade_diffs (source text, side text, cat text, am text,
+  family text, lt text, rt text, num int, purpose text, member text, extra text);
+SELECT stmt
+FROM upgrade_paths,
+     LATERAL (VALUES
+       (1, format('CREATE EXTENSION pg_num2int_direct_comp VERSION %L', source)),
+       (2, 'ALTER EXTENSION pg_num2int_direct_comp UPDATE'),
+       (3, format($q$INSERT INTO upgrade_diffs SELECT %L, * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_install')$q$, source)),
+       (4, 'DROP EXTENSION pg_num2int_direct_comp'),
+       (5, format($q$INSERT INTO upgrade_diffs SELECT %L, * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_base')$q$, source))
+     ) s(n, stmt)
+ORDER BY source, n
+\gexec
+CREATE EXTENSION pg_num2int_direct_comp VERSION '1.0.0'
+ALTER EXTENSION pg_num2int_direct_comp UPDATE
+INSERT INTO upgrade_diffs SELECT '1.0.0', * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_install')
+DROP EXTENSION pg_num2int_direct_comp
+NOTICE:  pg_num2int_direct_comp: cleaned up operator family entries
+INSERT INTO upgrade_diffs SELECT '1.0.0', * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_base')
+-- Expected: none
+SELECT * FROM upgrade_diffs ORDER BY 1, 2, 3, 4, 5, 6, 7, 8;
+ source | side | cat | am | family | lt | rt | num | purpose | member | extra 
+--------+------+-----+----+--------+----+----+-----+---------+--------+-------
+(0 rows)
+
+\c :regress_db
+DROP DATABASE n2i_lifecycle;

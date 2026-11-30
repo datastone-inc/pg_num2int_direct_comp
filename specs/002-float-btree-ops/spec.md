@@ -108,7 +108,7 @@ Users evaluating this extension need clear, concise documentation that addresses
 - **SC-001**: Merge join queries between integer and float columns complete successfully with correct results
 - **SC-002**: EXPLAIN output for cross-type joins shows "Merge Join" when hash join and nested loop are disabled
 - **SC-003**: Query planner can perform transitive inference for chained int-float-int conditions (verified via EXPLAIN output showing predicate simplification or index usage)
-- **SC-004**: All 130 btree family entries added (70 in integer_ops + 30 in float4_ops + 30 in float8_ops) verified via pg_amop query
+- **SC-004**: All 145 btree family entries added (70 in integer_ops: 10 float4/float8 same-type + 60 int x float; 75 in float_ops: 15 int same-type + 60 int x float) verified via pg_amop query. PostgreSQL has a single `float_ops` family, not separate `float4_ops`/`float8_ops`
 - **SC-005**: Documentation word count reduced by at least 20% from v1.0.0
 - **SC-006**: doc-example-reviewer reports 100% compliance (all examples have tests)
 - **SC-007**: DROP EXTENSION cleanly removes all added pg_amop entries

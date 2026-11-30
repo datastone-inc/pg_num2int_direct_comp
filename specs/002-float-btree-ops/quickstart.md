@@ -23,8 +23,7 @@ Adding int x float operators to btree operator families to enable **merge joins*
 | `sql/merge_joins.sql` | Extend for float x int merge join tests |
 | `expected/*.out` | Update expected outputs |
 | `README.md` | Shorten, add persuasive framing |
-| `doc/api-reference.md` | Add float btree info |
-| `doc/operator-reference.md` | Update operator tables |
+| `doc/operator-reference.md` | Update operator tables, float btree family info (doc/api-reference.md was later merged into it) |
 
 ## Testing Locally
 
@@ -67,8 +66,8 @@ SELECT * FROM int_test i JOIN float_test f ON i.val = f.val;
 ## SQL Pattern for Btree Family Registration
 
 ```sql
--- Add operators to float4_ops btree family
-ALTER OPERATOR FAMILY float4_ops USING btree ADD
+-- Add operators to float_ops btree family
+ALTER OPERATOR FAMILY float_ops USING btree ADD
   -- float4 x int2
   FUNCTION 1 (float4, int2) float4_cmp_int2(float4, int2),
   OPERATOR 1 < (float4, int2),
@@ -91,13 +90,13 @@ ALTER OPERATOR FAMILY float4_ops USING btree ADD
 Add to `pg_num2int_direct_comp_cleanup()` ops array:
 
 ```sql
--- float4_ops btree cleanup
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP OPERATOR 1 (float4, int2)',
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP OPERATOR 2 (float4, int2)',
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP OPERATOR 3 (float4, int2)',
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP OPERATOR 4 (float4, int2)',
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP OPERATOR 5 (float4, int2)',
-'ALTER OPERATOR FAMILY float4_ops USING btree DROP FUNCTION 1 (float4, int2)',
+-- float_ops btree cleanup
+'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 1 (float4, int2)',
+'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 2 (float4, int2)',
+'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 3 (float4, int2)',
+'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 4 (float4, int2)',
+'ALTER OPERATOR FAMILY float_ops USING btree DROP OPERATOR 5 (float4, int2)',
+'ALTER OPERATOR FAMILY float_ops USING btree DROP FUNCTION 1 (float4, int2)',
 -- ... repeat for each type pair
 ```
 

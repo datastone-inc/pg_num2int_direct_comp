@@ -300,7 +300,7 @@ For merge joins to work across type boundaries, PostgreSQL requires that cross-t
 **How it works:**
 
 - Cross-type operators are added to the `integer_ops`, `numeric_ops`, and `float_ops` btree families
-- All six comparison operators (`<`, `<=`, `=`, `>=`, `>`, `<>`) are registered for each type pair
+- The five ordering operators (`<`, `<=`, `=`, `>=`, `>`, btree strategies 1-5) are registered for each type pair; `<>` is not a btree strategy, so it is not in the families
 - The operators share common btree comparison functions that return consistent ordering across types
 - This enables PostgreSQL's planner to recognize that cross-type comparisons can be merge-joined directly
 
@@ -437,6 +437,8 @@ Controls whether the extension's query optimizations are active.
 - **`on`**: Enable SupportRequestSimplify optimization
 - **`off`**: Disable optimizations for testing, troubleshooting, or compatibility
 
+The parameter is defined when the extension's library loads, which happens the first time a session uses one of its operators. Until then `SET` is accepted and takes effect at load, but `SHOW` reports an unrecognized parameter; run `LOAD 'pg_num2int_direct_comp';` first if you need it visible earlier. Once loaded, a misspelled `pg_num2int_direct_comp.*` name is rejected.
+
 **Usage**:
 
 ```sql
@@ -451,13 +453,13 @@ SET pg_num2int_direct_comp.enable_support_functions = on;
 
 -- Verify optimization is disabled (should show cross-type comparison)
 SET pg_num2int_direct_comp.enable_support_functions = off;
-EXPLAIN SELECT * FROM table WHERE 10.0::float8 = integer_column;
--- Filter: ('10'::double precision = table.integer_column)
+EXPLAIN (COSTS off) SELECT * FROM t WHERE 10.0::float8 = integer_column;
+-- Filter: ('10'::double precision = integer_column)
 
 -- Verify optimization is enabled (should show same-type comparison)
 SET pg_num2int_direct_comp.enable_support_functions = on;
-EXPLAIN SELECT * FROM table WHERE 10.0::float8 = integer_column;
--- Filter: (table.integer_column = 10)
+EXPLAIN (COSTS off) SELECT * FROM t WHERE 10.0::float8 = integer_column;
+-- Filter: (integer_column = 10)
 ```
 
 **When to disable**: Testing original PostgreSQL behavior, troubleshooting query plans, or if optimizations cause unexpected behavior.
@@ -466,7 +468,7 @@ EXPLAIN SELECT * FROM table WHERE 10.0::float8 = integer_column;
 
 ## Limitations
 
-Numeric x float are not supported because IEEE 754 floating-point numbers do not have a fixed precision, making exact comparison with numeric types infeasible.
+Numeric x float operators are not provided. They would change how existing `numeric = float8` comparisons resolve (today they cast implicitly to float8), and making them hashable needs the exact decimal expansion of each float, up to 309 integer or 1074 fractional digits.
 
 ## Documentation
 
