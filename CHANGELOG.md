@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Extension version 1.0.1. Existing installations upgrade with `ALTER EXTENSION pg_num2int_direct_comp UPDATE` after installing the new files; no `DROP EXTENSION` is needed. There is no full 1.0.1 install script: `CREATE EXTENSION` runs the 1.0.0 script and then `pg_num2int_direct_comp--1.0.0--1.0.1.sql`.
+## [1.0.1] - 2026-11-30
+
+Existing installations upgrade with `ALTER EXTENSION pg_num2int_direct_comp UPDATE` after installing the new files; no `DROP EXTENSION` is needed. There is no full 1.0.1 install script: `CREATE EXTENSION` runs the 1.0.0 script and then `pg_num2int_direct_comp--1.0.0--1.0.1.sql`.
 
 ### Fixed
 
@@ -91,5 +93,6 @@ Benchmark (2026-01-02):
 - The `SupportRequestIndexCondition` callback, superseded by `SupportRequestSimplify`.
 - `doc/api-reference.md` and `doc/user-guide.md`, merged into `doc/operator-reference.md`.
 
-[Unreleased]: https://github.com/datastone-inc/pg_num2int_direct_comp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/datastone-inc/pg_num2int_direct_comp/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/datastone-inc/pg_num2int_direct_comp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/datastone-inc/pg_num2int_direct_comp/releases/tag/v1.0.0
