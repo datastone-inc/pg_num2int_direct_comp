@@ -271,7 +271,7 @@ FROM pg_amop
 WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
  float_ops_operators 
 ---------------------
-                  95
+                 125
 (1 row)
 
 SELECT COUNT(*) as integer_ops_operators
@@ -279,7 +279,7 @@ FROM pg_amop
 WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
  integer_ops_operators 
 -----------------------
-                   150
+                   160
 (1 row)
 
 -- Test MERGES property on equality operators (required for merge joins)

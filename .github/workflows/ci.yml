@@ -32,8 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # check-version reads only the control file and META.json, but the
-      # Makefile includes PGXS, so it needs a pg_config. The runner image
+      # check-version reads only the control file, META.json and the names of
+      # the install and update scripts, but the Makefile includes PGXS, so it
+      # needs a pg_config. The runner image
       # already has apt.postgresql.org's postgresql-common, which Ubuntu's
       # postgresql-server-dev-all cannot install next to, so the headers
       # come from apt.postgresql.org as in the packages job.

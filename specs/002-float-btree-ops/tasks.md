@@ -52,8 +52,8 @@
 - [X] T009 [P] [US1] Add merge join test for int4 x float8 in sql/merge_joins.sql
 - [X] T010 [P] [US1] Add merge join test for int8 x float4 in sql/merge_joins.sql
 - [X] T011 [P] [US1] Add merge join test for int8 x float8 in sql/merge_joins.sql
-- [X] T012 [US1] Add pg_amop catalog verification query for float_ops btree in sql/float_int_ops.sql (whole family: 95 = 20 built-in + 15 int same-type + 60 int x float; plus a per-pair completeness check that lists incomplete pairs)
-- [X] T014 [P] [US1] Add pg_amop catalog verification query for integer_ops btree float entries in sql/float_int_ops.sql (70 float entries: 10 float same-type + 60 int x float; whole family 150; covered by the same per-pair check) — *T013 was removed as a duplicate of T012: PostgreSQL has one float_ops family*
+- [X] T012 [US1] Add pg_amop catalog verification query for float_ops btree in sql/float_int_ops.sql (whole family: 95 = 20 built-in + 15 int same-type + 60 int x float; plus a per-pair completeness check that lists incomplete pairs) — *record: 1.0.1 (2026-11-30) adds the 30 cross-width int x int operators to float_ops, so the whole family is now 125; see sql/cross_width_chains.sql*
+- [X] T014 [P] [US1] Add pg_amop catalog verification query for integer_ops btree float entries in sql/float_int_ops.sql (70 float entries: 10 float same-type + 60 int x float; whole family 150; covered by the same per-pair check) — *T013 was removed as a duplicate of T012: PostgreSQL has one float_ops family* — *record: 1.0.1 (2026-11-30) adds float4 x float8 (10 operators), so the whole family is now 160*
 - [X] T014a [P] [US1] Add pg_operator verification query to confirm MERGES property on equality operators (FR-008) — *record: the original query was a count snapshot that recorded the missing MERGES as correct; since 2026-11-27 it lists int x float `=` operators lacking MERGES, expected none*
 - [X] T015 [US1] Run regression test and capture expected/float_int_ops.out
 

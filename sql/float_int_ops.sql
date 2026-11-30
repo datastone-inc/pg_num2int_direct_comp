@@ -158,7 +158,7 @@ SELECT '-Infinity'::float8 < 10::int8 AS "NegInf_float8_lt_int8_true";
 -- Phase 3: User Story 1 - Catalog Verification Tests (T012-T014a)
 --
 
--- T012 [US1] Add pg_amop catalog verification query for float_ops btree (expect 95 entries)
+-- T012 [US1] Add pg_amop catalog verification query for float_ops btree (expect 125 entries: 95 from 1.0.0, 30 cross-width int from 1.0.1)
 SELECT COUNT(*) AS "float_ops_btree_operators"
 FROM pg_amop
 WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));
@@ -166,7 +166,7 @@ WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'float_ops' AND 
 -- T013 [US1] Remove duplicate float8_ops test (PostgreSQL only has one float_ops family)
 -- This test is now covered by T012 above
 
--- T014 [US1] Add pg_amop catalog verification query for integer_ops btree float entries (expect 150 entries)
+-- T014 [US1] Add pg_amop catalog verification query for integer_ops btree float entries (expect 160 entries: 150 from 1.0.0, 10 float4 x float8 from 1.0.1)
 SELECT COUNT(*) AS "integer_ops_btree_operators"
 FROM pg_amop
 WHERE amopfamily = (SELECT oid FROM pg_opfamily WHERE opfname = 'integer_ops' AND opfmethod = (SELECT oid FROM pg_am WHERE amname = 'btree'));

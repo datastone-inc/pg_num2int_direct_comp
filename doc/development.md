@@ -231,6 +231,8 @@ pg-num2int-direct-comp/
 │                                  #   - Operator family memberships
 │                                  #   - Hash wrapper functions
 │                                  #   - Event trigger for DROP cleanup
+├── pg_num2int_direct_comp--1.0.0--1.0.1.sql  # Update to 1.0.1
+│                                  #   - Cross-width btree entries, cleanup list
 ├── pg_num2int_direct_comp.control # Extension metadata (name, version, etc.)
 ├── Makefile                       # PGXS build configuration
 ├── README.md                      # Project overview and quick start
@@ -387,9 +389,15 @@ version differs:
 
 1. Update `default_version` in `pg_num2int_direct_comp.control`, and
    `version` at the top of `META.json` and in its `provides` entry
-2. Create new SQL files: `pg_num2int_direct_comp--1.1.0.sql` and the upgrade
-   script `pg_num2int_direct_comp--1.0.0--1.1.0.sql`, and update `DATA` in
-   the Makefile
+2. Create the update script, e.g. `pg_num2int_direct_comp--1.0.1--1.1.0.sql`,
+   and add it to `DATA` in the Makefile. A full install script for the new
+   version (`pg_num2int_direct_comp--1.1.0.sql`) is optional: without one,
+   `CREATE EXTENSION` runs the base script and the update chain, so each
+   catalog entry and its cleanup `DROP` have one source. 1.0.1 ships this
+   way. Don't change what a released script installs: installations made
+   from the released file must upgrade the same way as fresh ones. (The
+   1.0.0 cleanup list was trimmed in place only because the trimmed and
+   released lists remove the same entries.)
 3. Update `CHANGELOG.md`
 4. Run `make check-version`
 

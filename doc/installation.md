@@ -83,7 +83,7 @@ sudo make install PG_CONFIG=$(which pg_config)
 This copies:
 
 - `pg_num2int_direct_comp.so` → `$libdir`
-- `pg_num2int_direct_comp--1.0.0.sql` → `$sharedir/extension`
+- `pg_num2int_direct_comp--1.0.0.sql` and `pg_num2int_direct_comp--1.0.0--1.0.1.sql` → `$sharedir/extension`
 - `pg_num2int_direct_comp.control` → `$sharedir/extension`
 
 ## Enabling in Database
@@ -109,6 +109,19 @@ SELECT extname, extversion FROM pg_extension WHERE extname = 'pg_num2int_direct_
 SELECT 16777216::int4 = 16777217::float4;  -- true (float4 rounds to 16777216)
 SELECT 16777217::int4 = 16777217::float4;  -- false (extension detects mismatch!)
 ```
+
+### Upgrading
+
+After installing the files of a newer version, update each database that
+has the extension:
+
+```sql
+ALTER EXTENSION pg_num2int_direct_comp UPDATE;
+```
+
+The update adds the newer version's operator family entries in place;
+no `DROP EXTENSION` is needed, and objects that use the operators are kept.
+See [CHANGELOG.md](../CHANGELOG.md) for what each version changes.
 
 ## Quick Start
 

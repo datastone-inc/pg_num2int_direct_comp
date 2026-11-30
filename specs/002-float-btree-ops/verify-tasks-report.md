@@ -267,7 +267,7 @@ The leftover queries (sql/extension_lifecycle.sql:140-169) check only int4 x int
 
 ## Observations outside the task record
 
-- `amvalidate()` returns false for float4_ops, float8_ops, int2_ops, int4_ops and int8_ops: "operator family float_ops / integer_ops ... is missing cross-type operator(s)". float_ops gets int2/int4/int8 same-type entries but not int2 x int4 and the other int x int pairs; integer_ops gets float4 and float8 but not float4 x float8 or numeric x float. The families are incomplete. This is design work for `/speckit.converge`, not a false check mark.
+- `amvalidate()` returns false for float4_ops, float8_ops, int2_ops, int4_ops and int8_ops: "operator family float_ops / integer_ops ... is missing cross-type operator(s)". float_ops gets int2/int4/int8 same-type entries but not int2 x int4 and the other int x int pairs; integer_ops gets float4 and float8 but not float4 x float8 or numeric x float. The families are incomplete. This is design work for `/speckit.converge`, not a false check mark. — *record: the float_ops gap made int x float x int join chains with two integer widths fail to plan ("operator N is not a member of opfamily 1970"). 1.0.1 (2026-11-30) adds the int x int pairs to float_ops and float4 x float8 to integer_ops; float_ops now validates, and integer_ops lacks only numeric x float, which the extension does not provide. See sql/cross_width_chains.sql.*
 - README.md:303 says all six operators, including `<>`, are registered in the btree families. Btree has only strategies 1-5, and pg_amop confirms `<>` is not registered.
 - SC-004 (spec.md:111) still describes `float4_ops` and `float8_ops` families (30 + 30). PostgreSQL has a single `float_ops` family.
 

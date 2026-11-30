@@ -468,7 +468,7 @@ EXPLAIN (COSTS off) SELECT * FROM t WHERE 10.0::float8 = integer_column;
 
 ## Limitations
 
-Numeric x float are not supported because IEEE 754 floating-point numbers do not have a fixed precision, making exact comparison with numeric types infeasible.
+Numeric x float operators are not provided. They would change how existing `numeric = float8` comparisons resolve (today they cast implicitly to float8), and making them hashable needs the exact decimal expansion of each float, up to 309 integer or 1074 fractional digits.
 
 ## Documentation
 

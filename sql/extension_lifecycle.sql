@@ -413,7 +413,10 @@ SELECT * FROM pg_temp.n2i_diff('n2i_catalog', 'snap_base');
 -- fresh install; then DROP and compare with the baseline. The statements
 -- run one at a time through \gexec, so the cleanup trigger sees a plain
 -- top-level DROP EXTENSION. The list of source versions is printed, so a
--- new upgrade script changes this output. (1.0.0 has none.)
+-- new upgrade script changes this output. 1.0.1 has no full install script,
+-- so a fresh install also runs 1.0.0 plus the update, and the comparison
+-- with snap_install cannot fail until a version ships one; the DROP after
+-- the update still checks the update script's cleanup list.
 CREATE TEMP TABLE upgrade_paths AS
 SELECT p.source
 FROM pg_extension_update_paths('pg_num2int_direct_comp') p

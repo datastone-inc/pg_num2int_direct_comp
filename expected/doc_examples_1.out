@@ -634,7 +634,7 @@ SELECT 9007199254740993::int8 = 9007199254740993::float8 AS beyond_range;
 SELECT extname, extversion FROM pg_extension WHERE extname = 'pg_num2int_direct_comp';
         extname         | extversion 
 ------------------------+------------
- pg_num2int_direct_comp | 1.0.0
+ pg_num2int_direct_comp | 1.0.1
 (1 row)
 
 -- Test precision loss detection (stock PostgreSQL returns true for both)
